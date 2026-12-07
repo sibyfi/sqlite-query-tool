@@ -16,7 +16,7 @@
 
 # SQLite Query Tool
 
-A lightweight SQLite query editor that runs entirely in your browser, like a stripped-down DBeaver or DB Browser for SQLite. Open a `.db` file, write SQL, see the results, and copy them to Excel or export them to CSV.
+A lightweight SQLite query editor that runs entirely in your browser, with no install. Open a .db file, write SQL, see the results, and copy them to Excel or export them to CSV.
 
 Everything is in one `index.html` file. There's nothing to install, no server, and no account.
 
