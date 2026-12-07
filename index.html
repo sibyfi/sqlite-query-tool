@@ -1,0 +1,2470 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="app-version" content="2.0.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SQLite Query Tool</title>
+<style>
+  :root {
+    --bg: #1e1f22;
+    --panel: #2b2d30;
+    --panel-2: #25272a;
+    --border: #3c3f44;
+    --text: #dfe1e5;
+    --muted: #8c9096;
+    --accent: #3574f0;
+    --accent-hover: #4a85f5;
+    --ok: #5fb865;
+    --warn: #e5b84a;
+    --err: #f2676b;
+    --null: #7a7e85;
+    --row-alt: #232528;
+    --row-hover: #2f3238;
+    --mono: "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Toolbar */
+  .toolbar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .toolbar .title { font-weight: 600; margin-right: 8px; }
+  .toolbar .spacer { flex: 1; }
+  button, .file-btn {
+    background: #393b40; color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 5px 12px; font-size: 13px; cursor: pointer;
+  }
+  button:hover:not(:disabled), .file-btn:hover { background: #43454a; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.danger { background: #5a2a2c; border-color: #7a3a3d; }
+  button.danger:hover:not(:disabled) { background: #6d3235; }
+  button:focus-visible, .file-btn:focus-within, textarea:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px;
+  }
+  .file-btn input { display: none; }
+  .dbname { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  .dbname.loaded { color: var(--ok); }
+
+  /* Layout: sidebar + workspace */
+  .body-row { flex: 1; display: flex; min-height: 0; }
+  .sidebar {
+    width: 260px; flex: none; display: flex; flex-direction: column;
+    background: var(--panel-2); border-right: 1px solid var(--border); min-height: 0;
+  }
+  .sidebar.hidden { display: none; }
+  /* Drag handle for resizing the Bookmarks pane */
+  .sidebar-resizer {
+    width: 5px; flex: none; cursor: col-resize; background: transparent;
+    margin-left: -3px; position: relative; z-index: 5; touch-action: none;
+  }
+  .sidebar-resizer:hover, .sidebar-resizer.dragging { background: var(--accent); }
+  .sidebar.hidden + .sidebar-resizer { display: none; }
+  body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
+  .bm-filter {
+    margin: 8px; padding: 5px 8px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 4px; font-size: 12px;
+  }
+  .bm-list { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0 0 8px; }
+  .bm-item {
+    display: flex; align-items: center; gap: 2px; padding: 0 6px 0 10px;
+    border-left: 3px solid transparent;
+  }
+  .bm-item:hover { background: var(--row-hover); }
+  .bm-item.active { border-left-color: var(--accent); background: #2c3340; }
+  .bm-name {
+    flex: 1; min-width: 0; background: none; border: none; text-align: left;
+    padding: 7px 4px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bm-name:hover:not(:disabled) { background: none; }
+  .bm-icon {
+    background: none; border: none; padding: 3px 6px; color: var(--muted); font-size: 12px;
+    opacity: 0; transition: opacity .1s;
+  }
+  .bm-item:hover .bm-icon, .bm-item:focus-within .bm-icon, .bm-item.active .bm-icon { opacity: 1; }
+  .bm-icon:hover:not(:disabled) { background: #43454a; color: var(--text); }
+  .bm-empty { color: var(--muted); padding: 12px; font-size: 12px; line-height: 1.5; }
+  /* Sidebar tabs: Bookmarks | History */
+  .side-tabs { display: flex; gap: 2px; padding: 0 8px; background: var(--panel-2); border-bottom: 1px solid var(--border); min-height: 30px; }
+  .side-tabs button {
+    border: none; border-radius: 0; background: transparent; color: var(--muted);
+    padding: 6px 10px; border-bottom: 2px solid transparent; font-size: 11px;
+    text-transform: uppercase; letter-spacing: .05em; white-space: nowrap;
+  }
+  .side-tabs button:hover:not(:disabled) { background: transparent; color: var(--text); }
+  .side-tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+  .side-tabs .count { color: var(--muted); margin-left: 4px; text-transform: none; letter-spacing: 0; }
+  .side-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .side-panel[hidden] { display: none; }
+  /* History entries */
+  .hist-item { display: flex; align-items: flex-start; gap: 2px; padding: 0 6px 0 7px; border-left: 3px solid transparent; }
+  .hist-item:hover { background: var(--row-hover); }
+  .hist-item.err { border-left-color: var(--err); }
+  .hist-main {
+    flex: 1; min-width: 0; background: none; border: none; border-radius: 0; text-align: left;
+    padding: 6px 4px; color: var(--text); display: flex; flex-direction: column; gap: 2px;
+  }
+  .hist-main:hover:not(:disabled) { background: none; }
+  .hist-sql { font: 12px/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-item.err .hist-meta { color: var(--err); }
+  .hist-item .bm-icon { margin-top: 4px; }
+  .hist-item:hover .bm-icon, .hist-item:focus-within .bm-icon { opacity: 1; }
+  .hist-day { padding: 8px 12px 2px; color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+  .bm-footer {
+    border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .bm-footer button { width: 100%; }
+  .bm-state { font-size: 11px; color: var(--muted); text-align: center; }
+  .bm-state.dirty { color: var(--warn); }
+
+  .main { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+
+  /* Top half: SQL editor (left) + Tables list (right) */
+  .editor-pane { height: 35%; min-height: 80px; display: flex; flex-direction: row; }
+  .editor-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .tables-pane {
+    flex: 0 0 auto; width: max-content; max-width: 60%;
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--panel-2); border-left: 1px solid var(--border);
+  }
+  .tables-list { flex: 1; overflow-y: auto; overflow-x: hidden; list-style: none; margin: 0; padding: 4px 0 8px; }
+  .tables-group {
+    padding: 6px 12px 2px; color: var(--muted); font-size: 10.5px;
+    text-transform: uppercase; letter-spacing: .05em; white-space: nowrap;
+  }
+  .tables-item {
+    display: block; width: 100%; background: none; border: none; border-radius: 0; text-align: left;
+    padding: 3px 14px 3px 12px; color: var(--text); font: 12.5px/1.5 var(--mono); white-space: nowrap;
+  }
+  .tables-item:hover:not(:disabled) { background: var(--row-hover); }
+  .tables-item .ico { color: var(--muted); margin-right: 6px; }
+  .tables-item.view .ico { color: #c586c0; }
+  .tables-empty { color: var(--muted); padding: 10px 12px; font-size: 12px; white-space: nowrap; }
+  /* Expandable column lists in the Tables pane */
+  .tables-row { display: flex; align-items: center; }
+  .tables-row .tables-item { flex: 1; width: auto; padding-left: 2px; }
+  .tables-toggle {
+    flex: none; width: 22px; background: none; border: none; border-radius: 3px;
+    padding: 3px 0 3px 6px; color: var(--muted); font-size: 10px; line-height: 1; text-align: left;
+  }
+  .tables-toggle:hover:not(:disabled) { background: none; color: var(--text); }
+  .tables-cols { list-style: none; margin: 0 0 4px; padding: 0; }
+  .tables-col {
+    display: flex; align-items: baseline; gap: 12px; width: 100%; background: none; border: none;
+    border-radius: 0; text-align: left; padding: 2px 14px 2px 42px; color: var(--text);
+    font: 12px/1.5 var(--mono); white-space: nowrap;
+  }
+  .tables-col:hover:not(:disabled) { background: var(--row-hover); }
+  .tables-col .col-pk { color: var(--warn); font-size: 10px; }
+  .tables-col .col-type { color: var(--muted); margin-left: auto; font-size: 11px; }
+  .tables-cols .tables-empty { padding: 2px 14px 4px 42px; }
+
+  .pane-header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 4px 12px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+    color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
+    min-height: 26px; white-space: nowrap;
+  }
+  .pane-header .hint { text-transform: none; letter-spacing: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+  .pane-header .current-bm { text-transform: none; letter-spacing: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+
+  /* Syntax-highlighted editor: transparent textarea layered over a highlighted <pre> */
+  .editor-wrap { flex: 1; position: relative; overflow: hidden; background: var(--bg); }
+  #sql, #sqlHighlight {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: none;
+    font: 14px/1.5 var(--mono); padding: 10px 12px; tab-size: 4;
+    white-space: pre; overflow-wrap: normal; word-break: normal; letter-spacing: 0;
+  }
+  #sqlHighlight { pointer-events: none; overflow: hidden; color: var(--text); z-index: 0; }
+  #sql {
+    z-index: 1; resize: none; outline: none; overflow: auto;
+    background: transparent; color: transparent; caret-color: #fff;
+    -webkit-text-fill-color: transparent;
+  }
+  #sql::placeholder { color: var(--muted); -webkit-text-fill-color: var(--muted); }
+  #sql::selection { background: rgba(53,116,240,.45); }
+  .tk-kw   { color: #569cd6; }
+  .tk-fn   { color: #dcdcaa; }
+  .tk-str  { color: #ce9178; }
+  .tk-num  { color: #b5cea8; }
+  .tk-com  { color: #6a9955; font-style: italic; }
+  .tk-id   { color: #9cdcfe; }
+  .tk-op   { color: #c586c0; }
+  .tk-par  { color: #d7ba7d; }
+
+  .splitter {
+    height: 6px; background: var(--panel); border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border); cursor: row-resize; flex: none;
+  }
+  .splitter:hover, .splitter.dragging { background: var(--accent); }
+  .output-pane { flex: 1; display: flex; flex-direction: column; min-height: 80px; }
+  .result-tabs { display: flex; gap: 2px; padding: 0 8px; background: var(--panel-2); border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .result-tabs:empty { display: none; }
+  .result-tabs button {
+    border: none; border-radius: 0; background: transparent; color: var(--muted);
+    padding: 6px 12px; border-bottom: 2px solid transparent; white-space: nowrap;
+  }
+  .result-tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+  .grid-wrap { flex: 1; overflow: auto; position: relative; }
+  .placeholder { color: var(--muted); padding: 16px; white-space: pre-wrap; }
+  .error-msg { color: var(--err); padding: 16px; font-family: var(--mono); white-space: pre-wrap; }
+  .schema-out { margin: 0; padding: 12px 16px; font: 13px/1.5 var(--mono); white-space: pre; color: var(--text); }
+
+  table { border-collapse: separate; border-spacing: 0; font: 12.5px var(--mono); }
+  th, td {
+    padding: 4px 10px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; text-align: left;
+  }
+  th { position: sticky; top: 0; z-index: 2; background: var(--panel); font-weight: 600; }
+  /* Click-to-sort column headers */
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { background: #34373c; }
+  th.sorted { color: #fff; }
+  th .sort-ind { color: var(--accent); margin-left: 6px; font-size: 10px; }
+  td.rownum, th.rownum {
+    position: sticky; left: 0; z-index: 1; background: var(--panel); color: var(--muted);
+    text-align: right; min-width: 44px;
+  }
+  th.rownum { z-index: 3; }
+  tbody tr:nth-child(even) td:not(.rownum) { background: var(--row-alt); }
+  tbody tr:hover td:not(.rownum) { background: var(--row-hover); }
+  td.num { text-align: right; color: #9cc5ff; }
+  td.null { color: var(--null); font-style: italic; }
+
+  /* Status bar */
+  .statusbar {
+    display: flex; gap: 16px; padding: 4px 12px; background: var(--panel);
+    border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; min-height: 24px;
+  }
+  .statusbar .ok { color: var(--ok); }
+  .statusbar .err { color: var(--err); }
+  .statusbar .right { margin-left: auto; }
+
+  /* Bookmark dialog */
+  dialog {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 0; width: min(640px, 92vw); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog form { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+  dialog h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  dialog label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  dialog input[type=text], dialog textarea {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+    padding: 6px 8px; font-size: 13px;
+  }
+  dialog textarea { font: 13px/1.5 var(--mono); min-height: 200px; resize: vertical; tab-size: 4; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  dialog .row .left { margin-right: auto; }
+  dialog .dlg-err { color: var(--err); font-size: 12px; min-height: 16px; }
+
+  /* ---- v2.0 additions ---- */
+  .toolbar .ver { color: var(--muted); font-weight: 400; font-size: 11px; margin-left: 4px; }
+  .saved-info { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .saved-info.dirty { color: var(--warn); }
+  .saved-info.warn { color: var(--err); }
+  .ro-btn.on { color: var(--ok); border-color: #3f5f43; }
+  .ro-btn.off { color: var(--warn); border-color: #6b5a2a; background: #3a3322; }
+  button.danger.running { background: #8a2f33; border-color: #a33a3f; color: #fff; }
+  .warn-bar {
+    display: flex; align-items: flex-start; gap: 10px; padding: 7px 12px;
+    background: #3a2a1c; color: #f3d6a8; border-bottom: 1px solid #6b4a24; font-size: 12.5px;
+  }
+  .warn-bar[hidden] { display: none; }
+  .warn-bar span { flex: 1; line-height: 1.45; }
+  .warn-bar button { padding: 2px 8px; font-size: 12px; }
+  .side-io { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--border); }
+  .side-io button { flex: 1; font-size: 12px; padding: 5px 6px; }
+  .pane-header .out-tools { margin-left: auto; display: flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; }
+  .pane-header .out-tools button { padding: 2px 9px; font-size: 11.5px; }
+  .grid-wrap:focus { outline: none; }
+  .grid-wrap table td { user-select: none; -webkit-user-select: none; }
+  .grid-wrap td.sel, .grid-wrap tbody tr:nth-child(even) td.sel, .grid-wrap tbody tr:hover td.sel {
+    background: rgba(53,116,240,.32); box-shadow: inset 0 0 0 1px rgba(53,116,240,.55);
+  }
+  .grid-wrap td.rownum { cursor: pointer; }
+  #sqlErrLayer {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: none;
+    font: 14px/1.5 var(--mono); padding: 10px 12px; tab-size: 4;
+    white-space: pre; overflow: hidden; color: transparent; pointer-events: none; z-index: 0;
+  }
+  #sqlErrLayer mark {
+    color: transparent; background: rgba(242,103,107,.22); border-radius: 2px;
+    text-decoration: underline wavy var(--err); text-decoration-skip-ink: none; text-underline-offset: 3px;
+  }
+  .error-msg .err-loc { color: var(--text); margin-top: 10px; }
+  .statusbar .warn { color: var(--warn); }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <span class="title">SQLite Query Tool<span class="ver" id="appVer"></span></span>
+  <span class="saved-info" id="savedInfo" title="When bookmarks were last written into this HTML file"></span>
+  <button type="button" id="toggleSidebarBtn" title="Show / hide bookmarks and history">☰ Bookmarks</button>
+  <label class="file-btn" title="Open a SQLite database file">
+    Open Database…
+    <input type="file" id="dbFile" accept=".db,.sqlite,.sqlite3,.db3,application/vnd.sqlite3,application/x-sqlite3">
+  </label>
+  <button type="button" id="reopenBtn" hidden="" title="Reopen the database you used last (reads the latest version from disk)">↻ Reopen</button>
+  <span id="dbName" class="dbname">No database loaded</span>
+  <span class="spacer"></span>
+  <button type="button" id="roBtn" class="ro-btn on" disabled="" title="Read-only: queries can't change the open database. Click to allow changes (in memory only).">🔒 Read-only</button>
+  <button type="button" id="runBtn" class="primary" disabled="" title="Run (Ctrl/⌘ + Enter)">▶ Run</button>
+  <button type="button" id="bookmarkBtn" title="Save the current query as a bookmark (Ctrl/⌘ + S)">☆ Bookmark Query</button>
+  <button type="button" id="csvBtn" disabled="" title="Download the current result as CSV">⬇ Download CSV</button>
+</div>
+
+<div class="warn-bar" id="warnBar" role="alert" hidden="">
+  <span id="warnText"></span>
+  <button type="button" id="warnClose" aria-label="Dismiss warning">Dismiss</button>
+</div>
+
+<div class="body-row">
+  <aside class="sidebar" id="sidebar" aria-label="Bookmarks and history">
+    <div class="side-tabs" role="tablist">
+      <button type="button" role="tab" id="tabBm" class="active" aria-selected="true" aria-controls="panelBm">Bookmarks<span class="count" id="bmCount"></span></button>
+      <button type="button" role="tab" id="tabHist" aria-selected="false" aria-controls="panelHist">History<span class="count" id="histCount"></span></button>
+    </div>
+    <div class="side-panel" id="panelHist" role="tabpanel" hidden="">
+      <input type="search" class="bm-filter" id="histFilter" placeholder="Filter history…" aria-label="Filter history">
+      <ul class="bm-list" id="histList"></ul>
+      <div class="bm-footer">
+        <button type="button" id="clearHistBtn" title="Delete all history entries">Clear History</button>
+        <div class="bm-state">Kept in this browser only · last 200 queries</div>
+      </div>
+    </div>
+    <div class="side-panel" id="panelBm" role="tabpanel">
+    <input type="search" class="bm-filter" id="bmFilter" placeholder="Filter bookmarks…" aria-label="Filter bookmarks">
+    <ul class="bm-list" id="bmList"></ul>
+    <div class="bm-footer">
+      <button type="button" id="saveHtmlBtn" title="Write bookmarks into this HTML file">💾 Save Bookmarks into HTML</button>
+      <div class="bm-state" id="bmState"></div>
+    </div>
+    </div>
+    <div class="side-io">
+      <button type="button" id="exportBtn" title="Save all bookmarks and history to a backup file">⬇ Export</button>
+      <button type="button" id="importBtn" title="Load bookmarks and history from a backup file">⬆ Import</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden="">
+    </div>
+  </aside>
+  <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="Resize bookmarks pane" tabindex="0" title="Drag to resize · double-click to reset"></div>
+
+  <div class="main" id="main">
+    <div class="editor-pane" id="editorPane">
+      <div class="editor-left">
+        <div class="pane-header">
+          <span>SQL Query</span>
+          <span class="current-bm" id="currentBm"></span>
+          <span class="hint">Ctrl/⌘ + Enter to run · runs selected text only, if any is selected</span>
+        </div>
+        <div class="editor-wrap">
+          <pre id="sqlHighlight" aria-hidden="true"></pre>
+          <pre id="sqlErrLayer" aria-hidden="true"></pre>
+          <textarea id="sql" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Type a SQL query, or pick a bookmark…"></textarea>
+        </div>
+      </div>
+      <aside class="tables-pane" aria-label="Database tables">
+        <div class="pane-header"><span>Tables</span><span class="hint" id="tablesCount"></span></div>
+        <ul class="tables-list" id="tablesList"><li class="tables-empty">No database loaded</li></ul>
+      </aside>
+    </div>
+
+    <div class="splitter" id="splitter" title="Drag to resize"></div>
+
+    <div class="output-pane">
+      <div class="pane-header"><span>Output</span>
+        <span class="out-tools">
+          <span class="hint" id="selInfo"></span>
+          <button type="button" id="copyBtn" disabled="" title="Copy the selected cells (or the whole result) with column headers, ready to paste into Excel. ⌘C copies the selected cells without headers.">⧉ Copy</button>
+        </span>
+      </div>
+      <div class="result-tabs" id="resultTabs"></div>
+      <div class="grid-wrap" id="gridWrap" tabindex="0" aria-live="polite">
+        <div class="placeholder">Loading SQLite engine…</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="statusbar">
+  <span id="status">Starting…</span>
+  <span id="rowInfo"></span>
+  <span class="right" id="timing"></span>
+</div>
+
+<dialog id="bmDialog">
+  <form id="bmForm" method="dialog">
+    <h2 id="bmDialogTitle">Bookmark Query</h2>
+    <label>Name
+      <input type="text" id="bmNameInput" maxlength="200" autocomplete="off" required="">
+    </label>
+    <label>SQL
+      <textarea id="bmSqlInput" spellcheck="false"></textarea>
+    </label>
+    <div class="dlg-err" id="bmDlgErr" aria-live="polite"></div>
+    <div class="row">
+      <button type="button" id="bmUseEditorBtn" class="left" title="Replace the SQL above with what's in the main editor">Use SQL from editor</button>
+      <button type="button" id="bmCancelBtn">Cancel</button>
+      <button type="submit" id="bmSaveBtn" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!--
+  BOOKMARKS ARE STORED HERE. This block is rewritten by "Save Bookmarks into HTML".
+  You can also hand-edit it: it's a JSON object { "updated": <ms timestamp>, "items": [ {id, name, sql, created, updated} ] }
+-->
+<script type="application/json" id="embeddedBookmarks">{
+ "version": "2.0.0",
+ "savedAt": 1796658284055,
+ "updated": 1796658280945,
+ "items": []
+}</script>
+
+<script>
+(function () {
+  "use strict";
+
+  // ======================================================================
+  // Capture a pristine copy of this page's HTML BEFORE anything modifies
+  // the DOM. Used to write a new copy of the file with bookmarks embedded.
+  // ======================================================================
+  const BM_MARKER = "__BOOKMARKS_JSON_PLACEHOLDER__";
+  const embeddedEl = document.getElementById("embeddedBookmarks");
+  const embeddedRaw = embeddedEl.textContent;
+  embeddedEl.textContent = BM_MARKER;
+  const PRISTINE_HTML = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+  embeddedEl.textContent = embeddedRaw;
+
+  const APP_VERSION = "2.0.0";
+  const MAX_DISPLAY_ROWS = 5000;   // rows drawn on screen (CSV always has ALL rows)
+  const SQLJS_VERSION = "1.10.3";
+  const CDN_PRIMARY  = "https://cdnjs.cloudflare.com/ajax/libs/sql.js/" + SQLJS_VERSION + "/";
+  const CDN_FALLBACK = "https://cdn.jsdelivr.net/npm/sql.js@" + SQLJS_VERSION + "/dist/";
+  const LS_KEY = "sqliteQueryTool.bookmarks.v1";
+  const LS_SIDEBAR = "sqliteQueryTool.sidebarHidden";
+  const LS_SIDEBAR_W = "sqliteQueryTool.sidebarWidth";
+
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    dbFile: $("dbFile"), dbName: $("dbName"), runBtn: $("runBtn"), csvBtn: $("csvBtn"),
+    sql: $("sql"), sqlHighlight: $("sqlHighlight"), gridWrap: $("gridWrap"), resultTabs: $("resultTabs"),
+    status: $("status"), rowInfo: $("rowInfo"), timing: $("timing"),
+    splitter: $("splitter"), editorPane: $("editorPane"), main: $("main"),
+    sidebar: $("sidebar"), toggleSidebarBtn: $("toggleSidebarBtn"),
+    bookmarkBtn: $("bookmarkBtn"), bmList: $("bmList"), bmFilter: $("bmFilter"),
+    bmCount: $("bmCount"), bmState: $("bmState"), saveHtmlBtn: $("saveHtmlBtn"),
+    currentBm: $("currentBm"), tablesList: $("tablesList"), tablesCount: $("tablesCount"),
+    bmDialog: $("bmDialog"), bmForm: $("bmForm"), bmDialogTitle: $("bmDialogTitle"),
+    bmNameInput: $("bmNameInput"), bmSqlInput: $("bmSqlInput"), bmDlgErr: $("bmDlgErr"),
+    bmUseEditorBtn: $("bmUseEditorBtn"), bmCancelBtn: $("bmCancelBtn")
+  };
+
+  let db = false, dbFileName = "";      // db = true while a database is open
+  let results = [], activeIdx = 0;
+
+  // ---------- Warning banner + safe browser-storage writes ----------
+  const warnEls = { bar: $("warnBar"), text: $("warnText"), close: $("warnClose") };
+  const shownWarnings = new Set();
+  function showWarning(key, msg) {
+    if (shownWarnings.has(key)) return;
+    shownWarnings.add(key);
+    warnEls.text.textContent = msg;
+    warnEls.bar.hidden = false;
+  }
+  warnEls.close.addEventListener("click", () => { warnEls.bar.hidden = true; });
+
+  // Returns true if the value was saved. `what` names the data for the warning
+  // (omit it for minor UI preferences, which fail silently).
+  function storeSet(key, value, what) {
+    try { localStorage.setItem(key, value); return true; }
+    catch (err) {
+      if (what) {
+        showWarning("store-" + what,
+          "⚠ Your " + what + " couldn't be saved in this browser (" + ((err && err.name) || "storage error") +
+          " — storage may be full, blocked, or this is a private window). " +
+          (what === "bookmarks"
+            ? "Click 💾 Save Bookmarks into HTML or ⬇ Export so you don't lose them."
+            : "It will be lost when you close this window. Use ⬇ Export to keep a copy."));
+      }
+      return false;
+    }
+  }
+  (function checkStorage() {
+    try { localStorage.setItem("sqliteQueryTool.__test", "1"); localStorage.removeItem("sqliteQueryTool.__test"); }
+    catch (err) {
+      showWarning("store-all", "⚠ Browser storage is unavailable here, so bookmark backups, history, and settings " +
+        "won't be remembered after you close this window. Use 💾 Save Bookmarks into HTML and ⬇ Export to keep your work.");
+    }
+  })();
+
+  // ---------- Status helpers ----------
+  function setStatus(msg, cls) { els.status.textContent = msg; els.status.className = cls || ""; }
+  function showMessage(msg, isError) {
+    els.gridWrap.innerHTML = "";
+    const d = document.createElement("div");
+    d.className = isError ? "error-msg" : "placeholder";
+    d.textContent = msg;
+    els.gridWrap.appendChild(d);
+  }
+
+  $("appVer").textContent = " v" + APP_VERSION;
+
+  // ======================================================================
+  // SQL SYNTAX HIGHLIGHTING
+  // ======================================================================
+  const SQL_KEYWORDS = new Set((
+    "abort action add after all alter always analyze and as asc attach autoincrement before begin between by " +
+    "cascade case cast check collate column commit conflict constraint create cross current current_date " +
+    "current_time current_timestamp database default deferrable deferred delete desc detach distinct do drop " +
+    "each else end escape except exclude exclusive exists explain fail filter first following for foreign from " +
+    "full generated glob group groups having if ignore immediate in index indexed initially inner insert instead " +
+    "intersect into is isnull join key last left like limit match materialized natural no not nothing notnull " +
+    "null nulls of offset on or order others outer over partition plan pragma preceding primary query raise " +
+    "range recursive references regexp reindex release rename replace restrict returning right rollback row " +
+    "rows savepoint select set strict table temp temporary then ties to transaction trigger unbounded union " +
+    "unique update using vacuum values view virtual when where window with without " +
+    "integer int text real blob numeric boolean date datetime varchar true false"
+  ).split(" "));
+
+  const TOKEN_RE = new RegExp([
+    "(--[^\\n]*)",                                                   // 1 line comment
+    "(/\\*[\\s\\S]*?(?:\\*/|$))",                                    // 2 block comment
+    "('(?:[^']|'')*(?:'|$))",                                        // 3 string literal
+    "(\"(?:[^\"]|\"\")*(?:\"|$)|`[^`]*(?:`|$)|\\[[^\\]\\n]*\\])",    // 4 quoted identifier
+    "(\\b(?:0x[0-9a-f]+|\\d+(?:\\.\\d*)?(?:e[+-]?\\d+)?|\\.\\d+(?:e[+-]?\\d+)?)\\b)", // 5 number
+    "([A-Za-z_][A-Za-z0-9_$]*)",                                     // 6 word
+    "([?:@$][A-Za-z0-9_]*)",                                         // 7 parameter
+    "(\\|\\||<>|!=|<=|>=|==|<<|>>|[-+*/%<>=~&|])",                   // 8 operator
+    "([()])"                                                         // 9 parens
+  ].join("|"), "gi");
+
+  function escHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function highlightSql(src) {
+    let out = "", last = 0, m;
+    TOKEN_RE.lastIndex = 0;
+    while ((m = TOKEN_RE.exec(src)) !== null) {
+      if (m[0] === "") { TOKEN_RE.lastIndex++; continue; }
+      out += escHtml(src.slice(last, m.index));
+      const t = escHtml(m[0]);
+      let cls = "";
+      if (m[1] || m[2]) cls = "tk-com";
+      else if (m[3]) cls = "tk-str";
+      else if (m[4]) cls = "tk-id";
+      else if (m[5]) cls = "tk-num";
+      else if (m[6]) {
+        if (SQL_KEYWORDS.has(m[6].toLowerCase())) cls = "tk-kw";
+        else if (/^\s*\(/.test(src.slice(TOKEN_RE.lastIndex))) cls = "tk-fn";
+      }
+      else if (m[7]) cls = "tk-id";
+      else if (m[8]) cls = "tk-op";
+      else if (m[9]) cls = "tk-par";
+      out += cls ? '<span class="' + cls + '">' + t + "</span>" : t;
+      last = TOKEN_RE.lastIndex;
+    }
+    out += escHtml(src.slice(last));
+    // trailing newline needs a character after it so the <pre> height matches the textarea
+    return out + "\n ";
+  }
+
+  let hlPending = false;
+  function updateHighlight() {
+    if (hlPending) return;
+    hlPending = true;
+    requestAnimationFrame(() => {
+      hlPending = false;
+      els.sqlHighlight.innerHTML = highlightSql(els.sql.value);
+      renderErrLayer();
+      syncScroll();
+    });
+  }
+  function syncScroll() {
+    els.sqlHighlight.scrollTop = els.sql.scrollTop;
+    els.sqlHighlight.scrollLeft = els.sql.scrollLeft;
+    errLayer.scrollTop = els.sql.scrollTop;
+    errLayer.scrollLeft = els.sql.scrollLeft;
+  }
+
+  // ---------- Error marker (wavy underline where SQLite reported the problem) ----------
+  const errLayer = $("sqlErrLayer");
+  let errMark = null;   // { start, end } offsets in the editor text
+  function renderErrLayer() {
+    const v = els.sql.value;
+    if (!errMark || errMark.end > v.length) { errLayer.innerHTML = ""; return; }
+    const a = errMark.start, b = Math.max(errMark.end, a + 1);
+    const marked = v.slice(a, b) || " ";
+    errLayer.innerHTML = escHtml(v.slice(0, a)) + "<mark>" + escHtml(marked.replace(/\n/g, " ")) +
+      "</mark>" + escHtml(v.slice(b)) + "\n ";
+  }
+  function clearErrMark() {
+    if (!errMark) return;
+    errMark = null;
+    errLayer.innerHTML = "";
+  }
+  function setEditorText(text) {
+    clearErrMark();
+    els.sql.value = uppercaseKeywords(text);
+    els.sql.scrollTop = 0; els.sql.scrollLeft = 0;
+    updateHighlight();
+  }
+
+  // ----------------------------------------------------------------------
+  // AUTO-CAPITALIZE KEYWORDS
+  // Uses the same tokenizer as the highlighter, so only words colored as
+  // keywords are changed. Words inside strings, comments, and quoted
+  // identifiers aren't touched, and neither are qualified names like
+  // l.Key. Upper-casing keeps the text the same length, so the cursor
+  // doesn't move.
+  // ----------------------------------------------------------------------
+  function keywordSpans(src) {
+    const spans = [];
+    let m;
+    TOKEN_RE.lastIndex = 0;
+    while ((m = TOKEN_RE.exec(src)) !== null) {
+      if (m[0] === "") { TOKEN_RE.lastIndex++; continue; }
+      if (!m[6]) continue;
+      const w = m[6];
+      if (!SQL_KEYWORDS.has(w.toLowerCase()) || w === w.toUpperCase()) continue;
+      if (m.index > 0 && src[m.index - 1] === ".") continue;   // alias.column or .dot-command
+      spans.push([m.index, m.index + w.length]);
+    }
+    return spans;
+  }
+
+  function uppercaseKeywords(src, spans) {
+    spans = spans || keywordSpans(src);
+    if (!spans.length) return src;
+    let out = "", last = 0;
+    for (const [a, b] of spans) {
+      out += src.slice(last, a) + src.slice(a, b).toUpperCase();
+      last = b;
+    }
+    return out + src.slice(last);
+  }
+
+  let autoCasing = false;
+  // force = true also capitalizes the word the cursor is touching
+  // (used when leaving the editor or running a query)
+  function autoCapitalize(force) {
+    if (autoCasing) return;
+    const ta = els.sql, src = ta.value;
+    const selS = ta.selectionStart, selE = ta.selectionEnd, dir = ta.selectionDirection;
+    let spans = keywordSpans(src);
+    if (!force) {
+      // Leave the word still being typed alone ("in" might become "inner")
+      spans = spans.filter(([a, b]) => !(selS === selE && selS >= a && selS <= b));
+    }
+    if (!spans.length) return;
+
+    // One edit covering the first through last changed keyword. It counts as
+    // a single undo step, so ⌘Z restores the original casing.
+    const a = spans[0][0], b = spans[spans.length - 1][1];
+    const shifted = spans.map(([x, y]) => [x - a, y - a]);
+    const replacement = uppercaseKeywords(src.slice(a, b), shifted);
+    const sT = ta.scrollTop, sL = ta.scrollLeft;
+
+    autoCasing = true;
+    try {
+      let done = false;
+      if (document.activeElement === ta) {
+        ta.setSelectionRange(a, b);
+        try { done = document.execCommand("insertText", false, replacement); } catch (_) { done = false; }
+      }
+      if (!done || ta.value.length !== src.length) {
+        if (ta.value !== src) ta.value = src;            // roll back a partial attempt
+        ta.setRangeText(replacement, a, b, "preserve");
+      }
+      ta.setSelectionRange(selS, selE, dir);
+      ta.scrollTop = sT; ta.scrollLeft = sL;
+    } finally {
+      autoCasing = false;
+    }
+    updateHighlight();
+  }
+
+  els.sql.addEventListener("input", (e) => {
+    if (!autoCasing) clearErrMark();
+    // Don't re-capitalize after Undo/Redo, or ⌘Z would get stuck fighting the auto-caps
+    const hist = e.inputType === "historyUndo" || e.inputType === "historyRedo";
+    if (!autoCasing && !e.isComposing && !hist) autoCapitalize(false);
+    updateHighlight();
+  });
+  els.sql.addEventListener("compositionend", () => autoCapitalize(false));
+  els.sql.addEventListener("blur", () => autoCapitalize(true));
+  els.sql.addEventListener("scroll", syncScroll);
+
+  // ======================================================================
+  // BOOKMARKS
+  // ======================================================================
+  let bm = { updated: 0, items: [] };
+  let embeddedUpdated = 0;      // timestamp of what's currently written in the HTML file
+  let embeddedSavedAt = 0;      // when the HTML file was last written by "Save Bookmarks into HTML"
+  let bmLocalOk = true;         // false if the browser backup of bookmarks failed
+  let activeBmId = null;        // bookmark last loaded into the editor
+  let editingId = null;         // null = new bookmark, otherwise id being edited
+  let fileHandle = null;        // File System Access handle (Chrome/Edge) for in-place saves
+
+  function sanitizeStore(obj) {
+    const out = { updated: Number(obj && obj.updated) || 0, items: [] };
+    const items = obj && Array.isArray(obj.items) ? obj.items : [];
+    for (const it of items) {
+      if (!it || typeof it.name !== "string" || typeof it.sql !== "string") continue;
+      out.items.push({
+        id: String(it.id || newId()),
+        name: it.name, sql: it.sql,
+        created: Number(it.created) || Date.now(),
+        updated: Number(it.updated) || Date.now()
+      });
+    }
+    return out;
+  }
+  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+  function loadBookmarks() {
+    let embedded = { updated: 0, items: [] };
+    let parsed = null;
+    try { parsed = JSON.parse(embeddedRaw); embedded = sanitizeStore(parsed); } catch (_) {}
+    embeddedUpdated = embedded.updated;
+    embeddedSavedAt = Number(parsed && parsed.savedAt) || (embedded.items.length ? embedded.updated : 0);
+    let local = null;
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) local = sanitizeStore(JSON.parse(raw));
+    } catch (_) {}
+    // Whichever copy is newer wins (browser working copy vs. what's saved in the file)
+    bm = (local && local.updated > embedded.updated) ? local : embedded;
+  }
+
+  function persistLocal() {
+    bmLocalOk = storeSet(LS_KEY, JSON.stringify(bm), "bookmarks");
+  }
+  function touch() {
+    bm.updated = Date.now();
+    persistLocal();
+    renderBookmarks();
+  }
+  function isDirty() { return bm.updated > embeddedUpdated; }
+
+  function renderBookmarks() {
+    const filter = els.bmFilter.value.trim().toLowerCase();
+    const items = bm.items
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+      .filter((it) => !filter || it.name.toLowerCase().includes(filter) || it.sql.toLowerCase().includes(filter));
+
+    els.bmList.innerHTML = "";
+    if (bm.items.length === 0) {
+      const li = document.createElement("li");
+      li.className = "bm-empty";
+      li.textContent = "No bookmarks yet. Write a query and click “☆ Bookmark Query” (or press Ctrl/⌘ + S).";
+      els.bmList.appendChild(li);
+    } else if (items.length === 0) {
+      const li = document.createElement("li");
+      li.className = "bm-empty";
+      li.textContent = "No bookmarks match the filter.";
+      els.bmList.appendChild(li);
+    }
+
+    for (const it of items) {
+      const li = document.createElement("li");
+      li.className = "bm-item" + (it.id === activeBmId ? " active" : "");
+      const nameBtn = document.createElement("button");
+      nameBtn.type = "button";
+      nameBtn.className = "bm-name";
+      nameBtn.textContent = it.name;
+      nameBtn.title = it.name + "\n\n" + it.sql + "\n\n(click to load · double-click to load and run)";
+      nameBtn.addEventListener("click", () => loadBookmark(it.id, false));
+      nameBtn.addEventListener("dblclick", () => loadBookmark(it.id, true));
+      const runB = iconBtn("▶", "Load and run", () => loadBookmark(it.id, true));
+      const editB = iconBtn("✎", "Edit bookmark", () => openDialog(it.id));
+      const delB = iconBtn("✕", "Delete bookmark", () => deleteBookmark(it.id));
+      li.append(nameBtn, runB, editB, delB);
+      els.bmList.appendChild(li);
+    }
+
+    els.bmCount.textContent = bm.items.length ? String(bm.items.length) : "";
+    const active = bm.items.find((x) => x.id === activeBmId);
+    els.currentBm.textContent = active ? "— ★ " + active.name : "";
+
+    renderSavedInfo();
+    if (isDirty()) {
+      els.bmState.textContent = bmLocalOk
+        ? "● Unsaved changes — click Save to store in the HTML file"
+        : "⚠ Not backed up in this browser — click Save now";
+      els.bmState.className = "bm-state dirty";
+    } else {
+      els.bmState.textContent = bm.items.length ? "✓ Bookmarks saved in this HTML file" : "";
+      els.bmState.className = "bm-state";
+    }
+  }
+
+  function iconBtn(txt, title, fn) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "bm-icon"; b.textContent = txt;
+    b.title = title; b.setAttribute("aria-label", title);
+    b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
+    return b;
+  }
+
+  function loadBookmark(id, run) {
+    const it = bm.items.find((x) => x.id === id);
+    if (!it) return;
+    setEditorText(it.sql);
+    activeBmId = id;
+    renderBookmarks();
+    setStatus("Loaded bookmark “" + it.name + "”", "ok");
+    if (run && running) { setStatus("A query is already running — stop it first", "err"); return; }
+    if (run) runQuery();
+    else els.sql.focus();
+  }
+
+  function deleteBookmark(id) {
+    const it = bm.items.find((x) => x.id === id);
+    if (!it) return;
+    if (!confirm("Delete bookmark “" + it.name + "”?")) return;
+    bm.items = bm.items.filter((x) => x.id !== id);
+    if (activeBmId === id) activeBmId = null;
+    touch();
+    setStatus("Deleted bookmark “" + it.name + "”", "ok");
+  }
+
+  // ---------- Add / Edit dialog ----------
+  function openDialog(id) {
+    editingId = id || null;
+    els.bmDlgErr.textContent = "";
+    if (editingId) {
+      const it = bm.items.find((x) => x.id === editingId);
+      if (!it) return;
+      els.bmDialogTitle.textContent = "Edit Bookmark";
+      els.bmNameInput.value = it.name;
+      els.bmSqlInput.value = it.sql;
+      els.bmUseEditorBtn.style.display = "";
+    } else {
+      autoCapitalize(true);
+      const sql = getQueryText().trim();
+      if (!sql) { setStatus("Write a query first, then bookmark it", "err"); return; }
+      els.bmDialogTitle.textContent = "Bookmark Query";
+      els.bmNameInput.value = suggestName(sql);
+      els.bmSqlInput.value = sql;
+      els.bmUseEditorBtn.style.display = "none";
+    }
+    els.bmDialog.showModal();
+    els.bmNameInput.focus();
+    els.bmNameInput.select();
+  }
+
+  function suggestName(sql) {
+    const firstLine = sql.split("\n").map((s) => s.trim()).find((s) => s && !s.startsWith("--")) || "Query";
+    const m = sql.match(/^\s*--\s*(.+)$/m);  // a leading comment makes a nice default name
+    return (m ? m[1] : firstLine).slice(0, 60);
+  }
+
+  els.bmUseEditorBtn.addEventListener("click", () => { els.bmSqlInput.value = els.sql.value; });
+  els.bmCancelBtn.addEventListener("click", () => els.bmDialog.close());
+
+  els.bmForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = els.bmNameInput.value.trim();
+    const sql = els.bmSqlInput.value.replace(/\s+$/, "");
+    if (!name) { els.bmDlgErr.textContent = "Please enter a name."; return; }
+    if (!sql.trim()) { els.bmDlgErr.textContent = "SQL can't be empty."; return; }
+    const clash = bm.items.find((x) => x.name.toLowerCase() === name.toLowerCase() && x.id !== editingId);
+    if (clash && !confirm("A bookmark named “" + clash.name + "” already exists. Replace it?")) return;
+    if (clash) bm.items = bm.items.filter((x) => x.id !== clash.id);
+
+    const now = Date.now();
+    if (editingId) {
+      const it = bm.items.find((x) => x.id === editingId);
+      if (it) { it.name = name; it.sql = sql; it.updated = now; }
+      if (activeBmId === editingId) setEditorText(sql);
+      setStatus("Updated bookmark “" + name + "”", "ok");
+    } else {
+      const it = { id: newId(), name, sql, created: now, updated: now };
+      bm.items.push(it);
+      activeBmId = it.id;
+      setStatus("Bookmarked “" + name + "”", "ok");
+    }
+    els.bmDialog.close();
+    touch();
+  });
+
+  els.bookmarkBtn.addEventListener("click", () => openDialog(null));
+  els.bmFilter.addEventListener("input", renderBookmarks);
+
+  function fmtStamp(t) {
+    const d = new Date(t), now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    return (sameDay ? "today " : d.toLocaleDateString([], { month: "short", day: "numeric",
+      year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" }) + ", ") +
+      d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  function renderSavedInfo() {
+    const el = $("savedInfo");
+    const last = embeddedSavedAt ? "saved " + fmtStamp(embeddedSavedAt) : "not saved into this file yet";
+    if (isDirty()) {
+      el.textContent = "● Unsaved bookmark changes · last " + last;
+      el.className = "saved-info " + (bmLocalOk ? "dirty" : "warn");
+    } else {
+      el.textContent = bm.items.length || embeddedSavedAt ? "Bookmarks " + last : "";
+      el.className = "saved-info";
+    }
+  }
+  // Keep "today" accurate if the page stays open past midnight
+  setInterval(() => renderSavedInfo(), 10 * 60 * 1000);
+
+  // ---------- Save bookmarks INTO the HTML file ----------
+  function buildHtml(savedAt) {
+    const toSave = { version: APP_VERSION, savedAt, updated: bm.updated || Date.now(), items: bm.items };
+    // Escape "<" so SQL containing a closing script tag can never break out of the JSON block
+    const json = JSON.stringify(toSave, null, 1).replace(/</g, "\\u003c");
+    return PRISTINE_HTML.replace(BM_MARKER, () => json);
+  }
+
+  function currentFileName() {
+    try {
+      const n = decodeURIComponent(location.pathname.split("/").pop() || "");
+      if (/\.html?$/i.test(n)) return n;
+    } catch (_) {}
+    return "sqlite_query_tool.html";
+  }
+
+  async function saveHtml() {
+    const savedAt = Date.now();
+    const html = buildHtml(savedAt);
+    const savedStamp = bm.updated || Date.now();
+    let writeErr = null;
+    // Chrome / Edge: write directly to the file (pick it once per session)
+    if (window.showSaveFilePicker) {
+      try {
+        if (!fileHandle) {
+          fileHandle = await window.showSaveFilePicker({
+            suggestedName: currentFileName(),
+            types: [{ description: "HTML file", accept: { "text/html": [".html", ".htm"] } }]
+          });
+        }
+        const w = await fileHandle.createWritable();
+        await w.write(html);
+        await w.close();
+        embeddedUpdated = savedStamp;
+        embeddedSavedAt = savedAt;
+        renderBookmarks();
+        setStatus("Bookmarks saved into " + fileHandle.name, "ok");
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") { setStatus("Save cancelled"); return; }
+        fileHandle = null;
+        writeErr = err;
+      }
+    }
+    // Safari / Firefox: download an updated copy of the HTML file
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = currentFileName();
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    embeddedUpdated = savedStamp;
+    embeddedSavedAt = savedAt;
+    renderBookmarks();
+    if (writeErr) {
+      shownWarnings.delete("save-html");
+      showWarning("save-html", "⚠ Couldn't write to the HTML file (" + (writeErr.message || writeErr.name) +
+        "). A copy was downloaded instead — replace your original file with it, or your bookmarks won't be in the file.");
+      setStatus("Couldn't write to the file — downloaded a copy instead", "warn");
+    } else {
+      setStatus("Downloaded updated HTML — replace your original file with it", "ok");
+    }
+  }
+
+  els.saveHtmlBtn.addEventListener("click", saveHtml);
+
+  window.addEventListener("beforeunload", (e) => {
+    if (isDirty()) { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  // ---------- Sidebar toggle ----------
+  function setSidebar(hidden) {
+    els.sidebar.classList.toggle("hidden", hidden);
+    storeSet(LS_SIDEBAR, hidden ? "1" : "0");
+  }
+  els.toggleSidebarBtn.addEventListener("click", () => setSidebar(!els.sidebar.classList.contains("hidden")));
+  try { if (localStorage.getItem(LS_SIDEBAR) === "1") els.sidebar.classList.add("hidden"); } catch (_) {}
+
+  // ---------- Resizable bookmarks pane ----------
+  // Default width comes from the CSS (260px). Drag the handle to change it;
+  // the width is remembered in this browser. Double-click the handle to reset.
+  const resizer = document.getElementById("sidebarResizer");
+  const SB_MIN = 160;
+  const sbMax = () => Math.max(SB_MIN, Math.floor(window.innerWidth * 0.6));
+  const clampW = (w) => Math.min(Math.max(Math.round(w), SB_MIN), sbMax());
+
+  function setSidebarWidth(w, save) {
+    if (w == null) els.sidebar.style.width = "";
+    else els.sidebar.style.width = clampW(w) + "px";
+    if (save) {
+      try {
+        if (w == null) localStorage.removeItem(LS_SIDEBAR_W);
+        else localStorage.setItem(LS_SIDEBAR_W, String(clampW(w)));
+      } catch (_) {}
+    }
+  }
+  try {
+    const saved = parseInt(localStorage.getItem(LS_SIDEBAR_W), 10);
+    if (Number.isFinite(saved) && saved > 0) setSidebarWidth(saved, false);
+  } catch (_) {}
+
+  let sbDrag = null;
+  resizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    sbDrag = { startX: e.clientX, startW: els.sidebar.getBoundingClientRect().width };
+    resizer.classList.add("dragging");
+    document.body.classList.add("col-resizing");
+    resizer.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  resizer.addEventListener("pointermove", (e) => {
+    if (!sbDrag) return;
+    setSidebarWidth(sbDrag.startW + (e.clientX - sbDrag.startX), false);
+  });
+  const endSbDrag = (e) => {
+    if (!sbDrag) return;
+    sbDrag = null;
+    resizer.classList.remove("dragging");
+    document.body.classList.remove("col-resizing");
+    try { resizer.releasePointerCapture(e.pointerId); } catch (_) {}
+    setSidebarWidth(els.sidebar.getBoundingClientRect().width, true);
+  };
+  resizer.addEventListener("pointerup", endSbDrag);
+  resizer.addEventListener("pointercancel", endSbDrag);
+  resizer.addEventListener("dblclick", () => setSidebarWidth(null, true));
+  // Keyboard: focus the handle and use Left / Right arrows (Shift for bigger steps)
+  resizer.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const step = (e.shiftKey ? 40 : 10) * (e.key === "ArrowLeft" ? -1 : 1);
+    setSidebarWidth(els.sidebar.getBoundingClientRect().width + step, true);
+  });
+  // Keep the pane within limits if the window shrinks
+  window.addEventListener("resize", () => {
+    if (els.sidebar.style.width) setSidebarWidth(parseFloat(els.sidebar.style.width), false);
+  });
+
+  // ======================================================================
+  // TABLES PANE
+  // ======================================================================
+  let tablesSeq = 0;
+  async function renderTables() {
+    const list = els.tablesList;
+    const mySeq = ++tablesSeq;
+    if (!db) {
+      list.innerHTML = '<li class="tables-empty">No database loaded</li>';
+      els.tablesCount.textContent = "";
+      return;
+    }
+    let rows = [];
+    try {
+      const out = await dbExec(
+        "SELECT name, type FROM sqlite_master " +
+        "WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' " +
+        "ORDER BY type, name COLLATE NOCASE;");
+      rows = out.results.length ? out.results[0].values : [];
+    } catch (err) {
+      if (!err.cancelled) setStatus("Could not read table list: " + err.message, "err");
+    }
+    if (mySeq !== tablesSeq) return;   // a newer refresh started meanwhile
+    list.innerHTML = "";
+
+    const groups = [["table", "Tables", "▦"], ["view", "Views", "◈"]];
+    let total = 0;
+    for (const [type, label, icon] of groups) {
+      const names = rows.filter((x) => x[1] === type).map((x) => x[0]);
+      if (!names.length) continue;
+      total += names.length;
+      const h = document.createElement("li");
+      h.className = "tables-group";
+      h.textContent = label + " (" + names.length + ")";
+      list.appendChild(h);
+      for (const name of names) {
+        const li = document.createElement("li");
+        const row = document.createElement("div");
+        row.className = "tables-row";
+
+        const tog = document.createElement("button");
+        tog.type = "button";
+        tog.className = "tables-toggle";
+        tog.title = "Show / hide columns";
+
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tables-item " + type;
+        b.title = "Double-click to insert “" + name + "” into the query · → / ← to show or hide columns";
+        const ic = document.createElement("span");
+        ic.className = "ico"; ic.textContent = icon; ic.setAttribute("aria-hidden", "true");
+        b.append(ic, document.createTextNode(name));
+        b.addEventListener("dblclick", () => insertIntoEditor(quoteIdent(name)));
+
+        const setOpen = (open) => {
+          if (open) expandedTables.add(name); else expandedTables.delete(name);
+          tog.textContent = open ? "▾" : "▸";
+          tog.setAttribute("aria-expanded", String(open));
+          tog.setAttribute("aria-label", (open ? "Hide" : "Show") + " columns of " + name);
+          const old = li.querySelector(".tables-cols");
+          if (old) old.remove();
+          if (open) li.appendChild(buildColumnList(name));
+        };
+        tog.addEventListener("click", () => setOpen(!expandedTables.has(name)));
+        b.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowRight") { e.preventDefault(); setOpen(true); }
+          else if (e.key === "ArrowLeft") { e.preventDefault(); setOpen(false); }
+          else if (e.key === "Enter") { e.preventDefault(); insertIntoEditor(quoteIdent(name)); }
+        });
+
+        row.append(tog, b);
+        li.appendChild(row);
+        list.appendChild(li);
+        setOpen(expandedTables.has(name));
+      }
+    }
+    if (!total) list.innerHTML = '<li class="tables-empty">No tables found</li>';
+    els.tablesCount.textContent = total ? String(total) : "";
+  }
+
+  // Remembers which tables are expanded, so a refresh (e.g. after CREATE VIEW) keeps them open
+  const expandedTables = new Set();
+
+  function buildColumnList(tableName) {
+    const ul = document.createElement("ul");
+    ul.className = "tables-cols";
+    const loading = document.createElement("li");
+    loading.className = "tables-empty";
+    loading.textContent = "Loading…";
+    ul.appendChild(loading);
+    fillColumnList(ul, tableName);
+    return ul;
+  }
+
+  async function fillColumnList(ul, tableName) {
+    let cols = [];
+    try {
+      const out = await dbExec(
+        "SELECT name, type, pk FROM pragma_table_info(?) ORDER BY cid;", [tableName]);
+      cols = out.results.length ? out.results[0].values : [];
+    } catch (err) {
+      ul.innerHTML = "";
+      const li = document.createElement("li");
+      li.className = "tables-empty";
+      li.textContent = err.cancelled ? "Not loaded (query stopped)" : "Can't read columns: " + err.message;
+      ul.appendChild(li);
+      return;
+    }
+    ul.innerHTML = "";
+    if (!cols.length) {
+      const li = document.createElement("li");
+      li.className = "tables-empty";
+      li.textContent = "No columns";
+      ul.appendChild(li);
+      return;
+    }
+    for (const [colName, colType, pk] of cols) {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tables-col";
+      b.title = "Double-click to insert “" + colName + "” into the query";
+      const n = document.createElement("span");
+      n.textContent = colName;
+      b.appendChild(n);
+      if (pk > 0) {
+        const k = document.createElement("span");
+        k.className = "col-pk"; k.textContent = "PK"; k.title = "Primary key";
+        b.appendChild(k);
+      }
+      const t = document.createElement("span");
+      t.className = "col-type";
+      t.textContent = colType || "";
+      b.appendChild(t);
+      b.addEventListener("dblclick", () => insertIntoEditor(quoteIdent(colName)));
+      b.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); insertIntoEditor(quoteIdent(colName)); }
+      });
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+  }
+
+  function quoteIdent(name) {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : '"' + name.replace(/"/g, '""') + '"';
+  }
+
+  function insertIntoEditor(text) {
+    const ta = els.sql;
+    ta.focus();
+    ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, "end");
+    updateHighlight();
+  }
+
+  // ======================================================================
+  // SQLITE ENGINE
+  // SQLite runs in a background Web Worker, so a slow query never freezes
+  // the page and can be stopped. If the browser can't start a worker, the
+  // tool falls back to running SQLite on the page itself (no Stop button).
+  // ======================================================================
+  function workerMain() {
+    // Runs inside the worker. Must not reference anything outside itself.
+    let SQL = null, db = null;
+    self.onmessage = async (e) => {
+      const m = e.data;
+      const reply = (o) => self.postMessage(Object.assign({ id: m.id }, o));
+      try {
+        if (m.op === "init") {
+          importScripts(m.base + "sql-wasm.js");
+          SQL = await self.initSqlJs({ locateFile: (f) => m.base + f });
+          reply({ ok: true });
+        } else if (m.op === "open") {
+          const nd = new SQL.Database(new Uint8Array(m.bytes));
+          try { nd.exec("SELECT count(*) FROM sqlite_master;"); } catch (err) { nd.close(); throw err; }
+          if (db) db.close();
+          db = nd;
+          reply({ ok: true });
+        } else if (m.op === "exec") {
+          if (!db) throw new Error("No database is open");
+          const t0 = performance.now();
+          const results = db.exec(m.sql, m.params || undefined);
+          reply({ results, changes: db.getRowsModified(), ms: performance.now() - t0 });
+        }
+      } catch (err) {
+        reply({ error: String((err && err.message) || err) });
+      }
+    };
+  }
+
+  const engine = { mode: null, worker: null, base: null, seq: 0, pending: new Map(), SQL: null, mainDb: null };
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = resolve; s.onerror = () => reject(new Error("Failed to load " + src));
+      document.head.appendChild(s);
+    });
+  }
+  function withTimeout(p, ms, msg) {
+    let t;
+    return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(msg)), ms); })])
+      .finally(() => clearTimeout(t));
+  }
+  function failPending(err) {
+    for (const p of engine.pending.values()) p.reject(err);
+    engine.pending.clear();
+  }
+  function spawnWorker() {
+    const url = URL.createObjectURL(new Blob(["(" + workerMain.toString() + ")();"], { type: "text/javascript" }));
+    const w = new Worker(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    w.onmessage = (e) => {
+      const p = engine.pending.get(e.data.id);
+      if (!p) return;
+      engine.pending.delete(e.data.id);
+      if (e.data.error != null) p.reject(new Error(e.data.error)); else p.resolve(e.data);
+    };
+    w.onerror = (e) => {
+      if (e.preventDefault) e.preventDefault();
+      failPending(new Error(e.message || "The SQLite worker stopped unexpectedly"));
+    };
+    engine.worker = w;
+  }
+  function killWorker(err) {
+    if (engine.worker) { engine.worker.terminate(); engine.worker = null; }
+    failPending(err || new Error("Worker stopped"));
+  }
+  function workerCall(op, data, transfer) {
+    return new Promise((resolve, reject) => {
+      if (!engine.worker) { reject(new Error("SQLite worker is not running")); return; }
+      const id = ++engine.seq;
+      engine.pending.set(id, { resolve, reject });
+      engine.worker.postMessage(Object.assign({ id, op }, data), transfer || []);
+    });
+  }
+
+  async function initEngine() {
+    let lastErr = null;
+    // 1) Preferred: background worker
+    if (typeof Worker === "function") {
+      for (const base of [CDN_PRIMARY, CDN_FALLBACK]) {
+        try {
+          spawnWorker();
+          await withTimeout(workerCall("init", { base }), 30000, "Timed out loading sql.js");
+          engine.mode = "worker"; engine.base = base;
+          break;
+        } catch (err) { lastErr = err; killWorker(); }
+      }
+    }
+    // 2) Fallback: run SQLite on the page
+    if (!engine.mode) {
+      for (const base of [CDN_PRIMARY, CDN_FALLBACK]) {
+        try {
+          if (typeof window.initSqlJs !== "function") await loadScript(base + "sql-wasm.js");
+          engine.SQL = await withTimeout(window.initSqlJs({ locateFile: (f) => base + f }), 30000, "Timed out loading sql.js");
+          engine.mode = "main"; engine.base = base;
+          break;
+        } catch (err) { lastErr = err; }
+      }
+    }
+    if (!engine.mode) {
+      setStatus("Failed to load SQLite engine", "err");
+      showMessage(
+        "Could not load the SQLite engine (sql.js) from the CDN.\n\n" +
+        "This page needs to reach cdnjs.cloudflare.com or cdn.jsdelivr.net once to download it.\n" +
+        "If a proxy (e.g. Zscaler) is blocking it, ask to have one of those hosts allowed.\n\n" +
+        "Details: " + (lastErr && lastErr.message ? lastErr.message : lastErr), true);
+      return;
+    }
+    if (engine.mode === "main") {
+      els.runBtn.title = "Run (Ctrl/⌘ + Enter). Note: this browser couldn't start a background worker, so long queries can't be stopped.";
+    }
+    setStatus("Ready — open a SQLite database to begin", "ok");
+    showMessage("Open a database file using “Open Database…”, then write a query and press Run.\nYour bookmarks are on the left.");
+    initReopen();
+  }
+
+  // All database calls go through one queue so they never overlap.
+  let dbQueue = Promise.resolve();
+  function enqueue(fn) {
+    const job = dbQueue.then(fn);
+    dbQueue = job.catch(() => {});
+    return job;
+  }
+  // Resolves to { results, changes, ms }
+  function dbExec(sql, params) {
+    return enqueue(async () => {
+      if (engine.mode === "worker") return workerCall("exec", { sql, params: params || null });
+      const t0 = performance.now();
+      const res = engine.mainDb.exec(sql, params || undefined);
+      return { results: res, changes: engine.mainDb.getRowsModified(), ms: performance.now() - t0 };
+    });
+  }
+  function engineOpen(buf) {
+    return enqueue(async () => {
+      if (engine.mode === "worker") { await workerCall("open", { bytes: buf }, [buf]); return; }
+      const nd = new engine.SQL.Database(new Uint8Array(buf));
+      try { nd.exec("SELECT count(*) FROM sqlite_master;"); } catch (err) { nd.close(); throw err; }
+      if (engine.mainDb) engine.mainDb.close();
+      engine.mainDb = nd;
+    });
+  }
+
+  // ======================================================================
+  // READ-ONLY MODE
+  // Every database opens read-only (PRAGMA query_only), so an UPDATE or
+  // DELETE can't change it by accident. Click the button to allow changes.
+  // Changes are always in memory only — your file on disk is never modified.
+  // ======================================================================
+  let readOnly = true;
+  const roBtn = $("roBtn");
+  function renderRoBtn() {
+    roBtn.disabled = !db || running;
+    roBtn.textContent = readOnly ? "🔒 Read-only" : "✎ Changes allowed";
+    roBtn.className = "ro-btn " + (readOnly ? "on" : "off");
+    roBtn.title = readOnly
+      ? "Read-only: queries can't change the open database. Click to allow changes (in memory only)."
+      : "Changes allowed (in memory only — your file is never modified). Click to make the database read-only again.";
+  }
+  async function setReadOnly(on, quiet) {
+    await dbExec("PRAGMA query_only = " + (on ? "ON" : "OFF") + ";");
+    readOnly = on;
+    renderRoBtn();
+    if (!quiet) setStatus(on ? "Database is read-only" : "Changes allowed — they stay in memory and are never written to your file", on ? "ok" : "warn");
+  }
+  roBtn.addEventListener("click", () => {
+    setReadOnly(!readOnly).catch((err) => setStatus("Couldn't change read-only mode: " + err.message, "err"));
+  });
+
+  // ======================================================================
+  // OPEN / REOPEN DATABASE
+  // In Chrome and Edge the file is picked with the File System Access API,
+  // and its handle is remembered (IndexedDB) so "↻ Reopen" can load it again
+  // in one click. Other browsers use the normal file picker.
+  // ======================================================================
+  const reopenBtn = $("reopenBtn");
+  const canPickFiles = typeof window.showOpenFilePicker === "function";
+  let currentFile = null, currentHandle = null;
+
+  function idb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open("sqliteQueryTool", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function idbSet(key, val) {
+    const d = await idb();
+    await new Promise((res, rej) => {
+      const tx = d.transaction("kv", "readwrite");
+      tx.objectStore("kv").put(val, key);
+      tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+    });
+    d.close();
+  }
+  async function idbGet(key) {
+    const d = await idb();
+    const v = await new Promise((res, rej) => {
+      const r = d.transaction("kv").objectStore("kv").get(key);
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    d.close();
+    return v;
+  }
+  async function idbDel(key) {
+    const d = await idb();
+    await new Promise((res) => { const tx = d.transaction("kv", "readwrite"); tx.objectStore("kv").delete(key); tx.oncomplete = res; tx.onerror = res; });
+    d.close();
+  }
+
+  function showReopen(handle) {
+    if (!handle) { reopenBtn.hidden = true; return; }
+    reopenBtn.hidden = false;
+    reopenBtn.textContent = "↻ Reopen " + handle.name;
+    reopenBtn.title = "Reopen " + handle.name + " (reads the latest version from disk)";
+  }
+  async function initReopen() {
+    if (!canPickFiles || typeof indexedDB === "undefined") return;
+    try { showReopen(await idbGet("lastDb")); } catch (_) {}
+  }
+
+  $("dbFile").closest("label").addEventListener("click", async (e) => {
+    if (!canPickFiles) return;            // Safari / Firefox: normal <input type=file>
+    e.preventDefault();
+    let handle;
+    try {
+      [handle] = await window.showOpenFilePicker({
+        types: [{ description: "SQLite database", accept: { "application/x-sqlite3": [".db", ".sqlite", ".sqlite3", ".db3"] } }],
+        excludeAcceptAllOption: false, multiple: false
+      });
+    } catch (err) {
+      if (err && err.name !== "AbortError") setStatus("Couldn't open the file picker: " + err.message, "err");
+      return;
+    }
+    try {
+      const file = await handle.getFile();
+      if (await openDatabaseFile(file, handle)) {
+        try { await idbSet("lastDb", handle); showReopen(handle); } catch (_) {}
+      }
+    } catch (err) {
+      setStatus("Couldn't read the file: " + err.message, "err");
+    }
+  });
+
+  reopenBtn.addEventListener("click", async () => {
+    let handle = null;
+    try { handle = await idbGet("lastDb"); } catch (_) {}
+    if (!handle) { showReopen(null); return; }
+    try {
+      let perm = await handle.queryPermission({ mode: "read" });
+      if (perm !== "granted") perm = await handle.requestPermission({ mode: "read" });
+      if (perm !== "granted") { setStatus("Permission to read " + handle.name + " was not granted", "err"); return; }
+      const file = await handle.getFile();
+      await openDatabaseFile(file, handle);
+    } catch (err) {
+      setStatus("Couldn't reopen " + handle.name + " — it may have been moved or deleted. Use Open Database… instead.", "err");
+      if (err && err.name === "NotFoundError") { try { await idbDel("lastDb"); } catch (_) {} showReopen(null); }
+    }
+  });
+
+  els.dbFile.addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (file) openDatabaseFile(file, null);
+  });
+
+  async function openDatabaseFile(file, handle) {
+    if (!engine.mode) { setStatus("SQLite engine not loaded yet", "err"); return false; }
+    if (running) { setStatus("Stop the running query before opening another database", "err"); return false; }
+    setStatus("Loading " + file.name + "…");
+    let buf;
+    try { buf = await file.arrayBuffer(); }
+    catch (err) { setStatus("Failed to read file: " + err.message, "err"); return false; }
+    try {
+      await engineOpen(buf);
+      await setReadOnly(true, true);
+    } catch (err) {
+      setStatus("Not a valid SQLite database", "err");
+      showMessage("Could not open file: " + err.message, true);
+      return false;
+    }
+    db = true;
+    currentFile = file; currentHandle = handle || null;
+    dbFileName = file.name;
+    els.dbName.textContent = file.name + " (" + formatBytes(file.size) + ")";
+    els.dbName.title = "Opened " + new Date().toLocaleString() + (file.lastModified ? " · file modified " + new Date(file.lastModified).toLocaleString() : "");
+    els.dbName.classList.add("loaded");
+    els.runBtn.disabled = false;
+    renderRoBtn();
+    expandedTables.clear();
+    renderTables();
+    results = []; renderResults();
+    setStatus("Opened " + file.name + " (read-only)", "ok");
+    showMessage("Database loaded read-only. Write a query (or pick a bookmark) and press Run (Ctrl/⌘ + Enter).");
+    els.sql.focus();
+    return true;
+  }
+
+  // After a query is stopped, the worker is restarted and the file re-read.
+  async function reloadAfterStop() {
+    spawnWorker();
+    await withTimeout(workerCall("init", { base: engine.base }), 30000, "Timed out restarting SQLite");
+    const file = currentHandle ? await currentHandle.getFile() : currentFile;
+    const buf = await file.arrayBuffer();
+    await workerCall("open", { bytes: buf }, [buf]);
+    await workerCall("exec", { sql: "PRAGMA query_only = " + (readOnly ? "ON" : "OFF") + ";" });
+  }
+
+  function formatBytes(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+    return (n / 1073741824).toFixed(2) + " GB";
+  }
+
+  // ======================================================================
+  // RUN / STOP
+  // ======================================================================
+  let running = false, runTimer = null, runStart = 0, stopping = false;
+
+  function getQueryRange() {
+    const ta = els.sql;
+    const sel = ta.value.substring(ta.selectionStart, ta.selectionEnd);
+    return sel.trim() ? { text: sel, start: ta.selectionStart } : { text: ta.value, start: 0 };
+  }
+  function getQueryText() { return getQueryRange().text; }
+
+  function setRunning(on) {
+    running = on;
+    clearInterval(runTimer);
+    if (on) {
+      runStart = performance.now();
+      const canStop = engine.mode === "worker";
+      els.runBtn.textContent = canStop ? "■ Stop" : "Running…";
+      els.runBtn.className = canStop ? "danger running" : "primary";
+      els.runBtn.disabled = !canStop;
+      els.runBtn.title = canStop ? "Stop the running query (Esc)" : "Running… (this browser can't stop queries)";
+      runTimer = setInterval(() => {
+        setStatus("Running… " + ((performance.now() - runStart) / 1000).toFixed(1) + " s" +
+                  (canStop ? " — press ■ Stop or Esc to cancel" : ""));
+      }, 200);
+    } else {
+      els.runBtn.textContent = "▶ Run";
+      els.runBtn.className = "primary";
+      els.runBtn.disabled = !db;
+      els.runBtn.title = engine.mode === "main"
+        ? "Run (Ctrl/⌘ + Enter). Note: this browser couldn't start a background worker, so long queries can't be stopped."
+        : "Run (Ctrl/⌘ + Enter)";
+    }
+    renderRoBtn();
+  }
+
+  async function stopQuery() {
+    if (!running || engine.mode !== "worker" || stopping) return;
+    stopping = true;
+    const err = new Error("Query stopped");
+    err.cancelled = true;
+    killWorker(err);                 // the running query's promise rejects with `cancelled`
+    dbQueue = Promise.resolve();
+    els.runBtn.disabled = true;
+    els.runBtn.textContent = "Stopping…";
+    try {
+      await reloadAfterStop();
+      if (!readOnly) setStatus("Query stopped. Database reloaded from your file — in-memory changes were discarded.", "warn");
+      else setStatus("Query stopped. Database reloaded from your file.", "warn");
+    } catch (e) {
+      db = false;
+      els.dbName.textContent = "No database loaded";
+      els.dbName.classList.remove("loaded");
+      setStatus("Query stopped, but the database couldn't be reloaded (" + e.message + "). Please open it again.", "err");
+      renderTables();
+    } finally {
+      stopping = false;
+      setRunning(false);
+    }
+  }
+
+  async function runQuery() {
+    if (running) { stopQuery(); return; }
+    if (stopping) return;
+    autoCapitalize(true);
+    if (!db) { setStatus("Open a database first", "err"); return; }
+    const { text: sql, start: sqlStart } = getQueryRange();
+    if (!sql.trim()) { setStatus("Nothing to run", "err"); return; }
+    clearErrMark();
+    if (sql.trim().startsWith(".")) { runDotCommand(sql.trim()); return; }
+    els.timing.textContent = "";
+    setRunning(true);
+    setStatus("Running…");
+    const t0 = performance.now();
+    try {
+      const out = await dbExec(sql);
+      const res = out.results, ms = out.ms;
+      setRunning(false);
+      results = res;
+      activeIdx = Math.max(0, res.length - 1);
+      els.timing.textContent = ms.toFixed(1) + " ms";
+      if (/\b(create|drop|alter)\b/i.test(sql)) renderTables();  // keep table list current
+      const lastRes = res.length ? res[res.length - 1] : null;
+      addHistory(sql, { ok: true, ms, rows: lastRes ? lastRes.values.length : out.changes });
+      if (res.length === 0) {
+        renderResults();
+        showMessage("Statement executed successfully. " + out.changes + " row(s) affected.\n" +
+                    "Note: changes are in memory only and are not written back to your file.");
+        setStatus("Executed successfully", "ok");
+      } else {
+        renderResults();
+        setStatus("Query OK" + (res.length > 1 ? " — " + res.length + " result sets" : ""), "ok");
+      }
+    } catch (err) {
+      const ms = performance.now() - t0;
+      if (!stopping) setRunning(false);
+      results = []; renderResults();
+      els.timing.textContent = (ms / 1000 >= 1 ? (ms / 1000).toFixed(1) + " s" : ms.toFixed(1) + " ms");
+      if (err.cancelled) {
+        addHistory(sql, { ok: false, ms, err: "Stopped after " + (ms / 1000).toFixed(1) + " s" });
+        showMessage("Query stopped after " + (ms / 1000).toFixed(1) + " s.", false);
+        return;
+      }
+      addHistory(sql, { ok: false, ms, err: err.message });
+      setStatus("Error", "err");
+      showSqlError(err.message, sql, sqlStart);
+    }
+  }
+  els.runBtn.addEventListener("click", runQuery);
+
+  // ======================================================================
+  // SHOW WHERE AN ERROR IS
+  // SQLite reports the problem token ("near "FORM"", "no such column: x").
+  // We find that token in the query (ignoring strings and comments), put a
+  // wavy red underline under it in the editor, and show the line/column.
+  // ======================================================================
+  function maskSql(src) {
+    // Blank out comments and string literals (same length) so tokens inside them aren't matched
+    let out = "", last = 0, m;
+    TOKEN_RE.lastIndex = 0;
+    while ((m = TOKEN_RE.exec(src)) !== null) {
+      if (m[0] === "") { TOKEN_RE.lastIndex++; continue; }
+      if (m[1] || m[2] || m[3]) {
+        out += src.slice(last, m.index) + m[0].replace(/[^\n]/g, " ");
+        last = TOKEN_RE.lastIndex;
+      }
+    }
+    return out + src.slice(last);
+  }
+  function findToken(hay, tok) {
+    const lower = hay.toLowerCase(), t = tok.toLowerCase();
+    const wordy = /^[\w$]/.test(tok) && /[\w$]$/.test(tok);
+    let i = lower.indexOf(t);
+    while (i !== -1) {
+      const before = i > 0 ? hay[i - 1] : "", after = hay[i + t.length] || "";
+      if (!wordy || (!/[\w$]/.test(before) && !/[\w$]/.test(after))) return i;
+      i = lower.indexOf(t, i + 1);
+    }
+    return -1;
+  }
+  function locateError(msg, sql) {
+    let m, tok = null;
+    if (/incomplete input/i.test(msg)) {
+      const end = sql.replace(/\s+$/, "").length;
+      return { start: Math.max(0, end - 1), end };
+    }
+    if ((m = msg.match(/near "([\s\S]*?)": syntax error/))) tok = m[1];
+    else if ((m = msg.match(/unrecognized token: "([\s\S]*?)"$/))) tok = m[1];
+    else if ((m = msg.match(/no such (?:column|table|function|view|index|collation sequence|module): ([^\s,]+)/i))) tok = m[1];
+    else if ((m = msg.match(/ambiguous column name: ([^\s,]+)/i))) tok = m[1];
+    else if ((m = msg.match(/wrong number of arguments to function ([\w$]+)/i))) tok = m[1];
+    else if ((m = msg.match(/misuse of aggregate(?: function)? ([\w$]+)/i))) tok = m[1];
+    if (!tok) return null;
+    let i = findToken(maskSql(sql), tok);
+    if (i === -1) i = findToken(sql, tok);
+    if (i === -1 && tok.includes(".")) {        // "no such column: l.Foo" — try just "Foo"
+      const last = tok.split(".").pop();
+      i = findToken(maskSql(sql), last);
+      if (i !== -1) return { start: i, end: i + last.length };
+    }
+    return i === -1 ? null : { start: i, end: i + tok.length };
+  }
+  function showSqlError(msg, sql, base) {
+    let text = "Error: " + msg;
+    if (/attempt to write a readonly database/i.test(msg)) {
+      text += "\n\nThe database is open read-only. Click “🔒 Read-only” in the toolbar to allow changes " +
+              "(they stay in memory and are never written to your file).";
+    }
+    els.gridWrap.innerHTML = "";
+    const d = document.createElement("div");
+    d.className = "error-msg";
+    d.textContent = text;
+    const loc = locateError(msg, sql);
+    if (loc) {
+      const abs = base + loc.start;
+      const v = els.sql.value;
+      const line = v.slice(0, abs).split("\n").length;
+      const col = abs - v.lastIndexOf("\n", abs - 1);
+      errMark = { start: abs, end: base + loc.end };
+      updateHighlight();
+      const lh = parseFloat(getComputedStyle(els.sql).lineHeight) || 21;
+      const top = (line - 1) * lh;
+      if (top < els.sql.scrollTop || top > els.sql.scrollTop + els.sql.clientHeight - lh * 2) {
+        els.sql.scrollTop = Math.max(0, top - lh * 2);
+      }
+      const p = document.createElement("div");
+      p.className = "err-loc";
+      p.textContent = "↳ Line " + line + ", column " + col + " — underlined in red in the editor.";
+      d.appendChild(p);
+      setStatus("Error at line " + line + ", column " + col, "err");
+    }
+    els.gridWrap.appendChild(d);
+  }
+
+  // ======================================================================
+  // DOT-COMMANDS (emulates the sqlite3 command-line shell)
+  // These are not SQL, so SQLite itself can't run them. Each one is
+  // translated into an equivalent query against sqlite_master / pragmas.
+  // ======================================================================
+  const DOT_HELP = [
+    [".tables ?PATTERN?",   "List tables and views (optionally matching a LIKE pattern)"],
+    [".schema ?PATTERN?",   "Show CREATE statements (optionally matching a LIKE pattern)"],
+    [".indexes ?TABLE?",    "List indexes (optionally for one table). Alias: .indices"],
+    [".columns TABLE",      "List the columns of a table or view (name, type, nullability, PK)"],
+    [".count TABLE",        "Count the rows in a table or view"],
+    [".help",               "Show this list"]
+  ];
+
+  function parseDotArgs(line) {
+    // Split on whitespace, honoring 'single' and "double" quotes
+    const out = [];
+    const re = /'([^']*)'|"([^"]*)"|(\S+)/g;
+    let m;
+    while ((m = re.exec(line)) !== null) out.push(m[1] ?? m[2] ?? m[3]);
+    return out;
+  }
+
+  async function runDotCommand(text) {
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    const extra = lines.length > 1;
+    const args = parseDotArgs(lines[0].trim());
+    const cmd = args.shift().toLowerCase();
+    const arg = args[0];
+    const t0 = performance.now();
+    els.timing.textContent = "";
+    const dbX = async (q, p) => (await dbExec(q, p)).results;
+
+    try {
+      let res, schemaView = false;
+      switch (cmd) {
+        case ".tables":
+        case ".table":
+          res = await dbX(
+            "SELECT name AS \"Table\", type AS \"Type\" FROM sqlite_master " +
+            "WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' " +
+            "AND name LIKE ? ORDER BY name COLLATE NOCASE;", [arg || "%"]);
+          break;
+        case ".schema":
+          res = await dbX(
+            "SELECT sql || ';' AS sql FROM sqlite_master " +
+            "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND " +
+            (arg ? "(name LIKE ?1 OR tbl_name LIKE ?1) " : "?1 IS NOT NULL ") +
+            "ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, " +
+            "tbl_name COLLATE NOCASE, name COLLATE NOCASE;", [arg || "%"]);
+          schemaView = true;
+          break;
+        case ".indexes":
+        case ".indices":
+        case ".index":
+          res = await dbX(
+            "SELECT name AS \"Index\", tbl_name AS \"Table\" FROM sqlite_master " +
+            "WHERE type = 'index' AND tbl_name LIKE ? ORDER BY tbl_name COLLATE NOCASE, name COLLATE NOCASE;",
+            [arg || "%"]);
+          break;
+        case ".columns":
+          if (!arg) throw new Error("Usage: .columns TABLE");
+          res = await dbX(
+            "SELECT cid AS \"#\", name AS \"Column\", type AS \"Type\", " +
+            "CASE \"notnull\" WHEN 1 THEN 'NOT NULL' ELSE '' END AS \"Null\", " +
+            "dflt_value AS \"Default\", CASE WHEN pk > 0 THEN 'PK' ELSE '' END AS \"Key\" " +
+            "FROM pragma_table_info(?) ORDER BY cid;", [arg]);
+          if (!res.length) throw new Error("No such table or view: " + arg);
+          break;
+        case ".count":
+          if (!arg) throw new Error("Usage: .count TABLE");
+          res = await dbX("SELECT COUNT(*) AS \"Rows\" FROM " + quoteIdent(arg) + ";");
+          break;
+        case ".help":
+          res = [{ columns: ["Command", "Description"], values: DOT_HELP }];
+          break;
+        default:
+          throw new Error(cmd + " is a sqlite3 command-line command that isn't supported here.\n" +
+                          "Type .help to see the dot-commands this page understands.");
+      }
+
+      els.timing.textContent = (performance.now() - t0).toFixed(1) + " ms";
+      addHistory(lines[0].trim(), { ok: true, ms: performance.now() - t0,
+                                    rows: res.length ? res[0].values.length : 0 });
+      results = res;
+      activeIdx = 0;
+      renderResults();
+      if (!res.length || !res[0].values.length) {
+        showMessage("No matches" + (arg ? " for “" + arg + "”" : "") + ".");
+      } else if (schemaView) {
+        // Show CREATE statements as highlighted text instead of a one-column grid
+        const pre = document.createElement("pre");
+        pre.className = "schema-out";
+        pre.innerHTML = highlightSql(res[0].values.map((r) => r[0]).join("\n\n")).replace(/\n $/, "");
+        els.gridWrap.innerHTML = "";
+        els.gridWrap.appendChild(pre);
+      }
+      setStatus(cmd + " OK" + (extra ? " — only the first line ran; run dot-commands on their own" : ""),
+                extra ? "err" : "ok");
+    } catch (err) {
+      if (err.cancelled) return;
+      addHistory(lines[0].trim(), { ok: false, err: err.message.split("\n")[0] });
+      results = []; renderResults();
+      setStatus("Error", "err");
+      showMessage("Error: " + err.message, true);
+    }
+  }
+
+  // ---------- Render results ----------
+  // ---------- Sorting (click a column header) ----------
+  // Each result set keeps its own sort: click once = ascending, twice = descending,
+  // three times = back to the query's original order. NULLs always sort last.
+  const sortCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  function typeRank(v) {
+    if (typeof v === "number") return 0;
+    if (typeof v === "string") return 1;
+    return 2; // BLOB
+  }
+  function compareValues(a, b) {
+    const ra = typeRank(a), rb = typeRank(b);
+    if (ra !== rb) return ra - rb;
+    if (ra === 0) return a - b;
+    if (ra === 1) return sortCollator.compare(a, b);
+    return a.length - b.length;
+  }
+  function viewRows(r) {
+    const st = r._sort;
+    if (!st || !st.dir) return r.values;
+    if (r._sorted && r._sortedKey === st.col + ":" + st.dir) return r._sorted;
+    const col = st.col, dir = st.dir;
+    r._sorted = r.values.slice().sort((x, y) => {
+      const a = x[col], b = y[col];
+      if (a === null || b === null) return (a === null) - (b === null); // NULLs last
+      return dir * compareValues(a, b);
+    });
+    r._sortedKey = col + ":" + dir;
+    return r._sorted;
+  }
+  function cycleSort(col) {
+    const r = results[activeIdx];
+    if (!r) return;
+    const st = r._sort || { col: -1, dir: 0 };
+    if (st.col !== col) r._sort = { col, dir: 1 };
+    else r._sort = { col, dir: st.dir === 1 ? -1 : st.dir === -1 ? 0 : 1 };
+    renderResults(true);
+    const d = r._sort.dir;
+    setStatus(d ? "Sorted by " + r.columns[col] + (d === 1 ? " ↑ ascending" : " ↓ descending")
+                : "Original order restored", "ok");
+  }
+
+  function renderResults(keepScroll) {
+    clearSelection(true);
+    gridTable = null;
+    els.resultTabs.innerHTML = "";
+    if (results.length > 1) {
+      results.forEach((r, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = "Result " + (i + 1) + " (" + r.values.length + ")";
+        if (i === activeIdx) b.classList.add("active");
+        b.addEventListener("click", () => { activeIdx = i; renderResults(); });
+        els.resultTabs.appendChild(b);
+      });
+    }
+    els.csvBtn.disabled = results.length === 0;
+    copyBtn.disabled = results.length === 0;
+    els.rowInfo.textContent = "";
+    if (results.length === 0) return;
+
+    const r = results[activeIdx];
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    const thNum = document.createElement("th");
+    thNum.className = "rownum"; thNum.textContent = "#";
+    hr.appendChild(thNum);
+    const st = r._sort || { col: -1, dir: 0 };
+    r.columns.forEach((c, ci) => {
+      const th = document.createElement("th");
+      th.className = "sortable";
+      th.tabIndex = 0;
+      th.title = c + " — click to sort";
+      th.appendChild(document.createTextNode(c));
+      if (st.dir && st.col === ci) {
+        th.classList.add("sorted");
+        th.setAttribute("aria-sort", st.dir === 1 ? "ascending" : "descending");
+        const ind = document.createElement("span");
+        ind.className = "sort-ind";
+        ind.textContent = st.dir === 1 ? "▲" : "▼";
+        th.appendChild(ind);
+      }
+      th.addEventListener("click", () => cycleSort(ci));
+      th.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cycleSort(ci); }
+      });
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    const rows = viewRows(r);
+    const limit = Math.min(rows.length, MAX_DISPLAY_ROWS);
+    for (let i = 0; i < limit; i++) {
+      const row = rows[i];
+      const tr = document.createElement("tr");
+      tr.dataset.r = i;
+      const tdn = document.createElement("td");
+      tdn.className = "rownum"; tdn.textContent = i + 1;
+      tdn.title = "Click to select the row";
+      tr.appendChild(tdn);
+      for (let j = 0; j < row.length; j++) {
+        const v = row[j];
+        const td = document.createElement("td");
+        td.dataset.c = j;
+        if (v === null) { td.textContent = "NULL"; td.className = "null"; }
+        else if (v instanceof Uint8Array) { td.textContent = "[BLOB " + v.length + " bytes]"; td.className = "null"; }
+        else {
+          td.textContent = String(v); td.title = String(v);
+          if (typeof v === "number") td.className = "num";
+        }
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    const keepLeft = keepScroll ? els.gridWrap.scrollLeft : 0;
+    els.gridWrap.innerHTML = "";
+    els.gridWrap.appendChild(table);
+    gridTable = table;
+    els.gridWrap.scrollTop = 0; els.gridWrap.scrollLeft = keepLeft;
+
+    let info = r.values.length.toLocaleString() + " row(s) · " + r.columns.length + " column(s)";
+    if (r.values.length > MAX_DISPLAY_ROWS) {
+      info += " · showing first " + MAX_DISPLAY_ROWS.toLocaleString() + " (CSV includes all rows)";
+    }
+    els.rowInfo.textContent = info;
+  }
+
+
+  // ======================================================================
+  // SELECT CELLS & COPY TO EXCEL
+  // Click a cell, drag or Shift-click to select a range, click a row number
+  // for the whole row, ⌘/Ctrl+A for everything. ⌘/Ctrl+C copies the cells;
+  // the ⧉ Copy button copies them with column headers (or the whole result
+  // if nothing is selected). Copies as tab-separated text + an HTML table,
+  // so it pastes cleanly into Excel, Outlook, Teams, or Word.
+  // ======================================================================
+  const copyBtn = $("copyBtn"), selInfo = $("selInfo");
+  let gridTable = null;
+  let sel = null;          // { r1, c1, r2, c2 } in displayed-row coordinates, or { all: true }
+  let anchor = null, dragSel = false, painted = [];
+
+  function clearSelection(silent) {
+    for (const td of painted) td.classList.remove("sel");
+    painted = [];
+    sel = null; anchor = null;
+    if (!silent || selInfo) selInfo.textContent = "";
+  }
+  function paintSelection() {
+    for (const td of painted) td.classList.remove("sel");
+    painted = [];
+    if (!sel || !gridTable) { selInfo.textContent = ""; return; }
+    const body = gridTable.tBodies[0];
+    const nRows = body.rows.length, nCols = results[activeIdx].columns.length;
+    const r1 = sel.all ? 0 : Math.min(sel.r1, sel.r2), r2 = sel.all ? nRows - 1 : Math.max(sel.r1, sel.r2);
+    const c1 = sel.all ? 0 : Math.min(sel.c1, sel.c2), c2 = sel.all ? nCols - 1 : Math.max(sel.c1, sel.c2);
+    for (let r = r1; r <= r2; r++) {
+      const tr = body.rows[r];
+      if (!tr) continue;
+      for (let c = c1; c <= c2; c++) {
+        const td = tr.cells[c + 1];
+        if (td) { td.classList.add("sel"); painted.push(td); }
+      }
+    }
+    if (sel.all) {
+      const total = results[activeIdx].values.length;
+      selInfo.textContent = "All " + total.toLocaleString() + " rows selected";
+    } else {
+      const n = (r2 - r1 + 1) * (c2 - c1 + 1);
+      selInfo.textContent = n === 1 ? "1 cell selected" : (r2 - r1 + 1) + " × " + (c2 - c1 + 1) + " cells selected";
+    }
+  }
+  function cellAt(target) {
+    const td = target && target.closest ? target.closest("td") : null;
+    if (!td || !gridTable || !gridTable.contains(td)) return null;
+    const r = Number(td.parentNode.dataset.r);
+    if (td.classList.contains("rownum")) return { r, row: true };
+    return { r, c: Number(td.dataset.c) };
+  }
+
+  els.gridWrap.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const cell = cellAt(e.target);
+    if (!cell) return;
+    e.preventDefault();
+    els.gridWrap.focus({ preventScroll: true });
+    const lastCol = results[activeIdx].columns.length - 1;
+    if (cell.row) {
+      if (e.shiftKey && anchor) sel = { r1: anchor.r, c1: 0, r2: cell.r, c2: lastCol };
+      else { anchor = { r: cell.r, c: 0 }; sel = { r1: cell.r, c1: 0, r2: cell.r, c2: lastCol }; }
+      anchor.rowMode = true;
+    } else if (e.shiftKey && anchor) {
+      sel = { r1: anchor.r, c1: anchor.rowMode ? 0 : anchor.c, r2: cell.r, c2: anchor.rowMode ? lastCol : cell.c };
+    } else {
+      anchor = { r: cell.r, c: cell.c };
+      sel = { r1: cell.r, c1: cell.c, r2: cell.r, c2: cell.c };
+    }
+    dragSel = true;
+    paintSelection();
+  });
+  els.gridWrap.addEventListener("mouseover", (e) => {
+    if (!dragSel || !anchor) return;
+    const cell = cellAt(e.target);
+    if (!cell) return;
+    const lastCol = results[activeIdx].columns.length - 1;
+    if (anchor.rowMode || cell.row) sel = { r1: anchor.r, c1: 0, r2: cell.r, c2: lastCol };
+    else sel = { r1: anchor.r, c1: anchor.c, r2: cell.r, c2: cell.c };
+    paintSelection();
+  });
+  document.addEventListener("mouseup", () => { dragSel = false; });
+  els.gridWrap.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && gridTable) {
+      e.preventDefault(); sel = { all: true }; paintSelection();
+    } else if (e.key === "Escape" && sel) {
+      e.preventDefault(); clearSelection();
+    }
+  });
+
+  function selectedBlock(withHeaders) {
+    const r = results[activeIdx];
+    const rows = viewRows(r);
+    let r1, r2, c1, c2;
+    if (!sel || sel.all) { r1 = 0; r2 = rows.length - 1; c1 = 0; c2 = r.columns.length - 1; withHeaders = withHeaders || !!(sel && sel.all); }
+    else {
+      r1 = Math.min(sel.r1, sel.r2); r2 = Math.max(sel.r1, sel.r2);
+      c1 = Math.min(sel.c1, sel.c2); c2 = Math.max(sel.c1, sel.c2);
+    }
+    const out = [];
+    if (withHeaders) out.push(r.columns.slice(c1, c2 + 1));
+    for (let i = r1; i <= r2; i++) out.push(rows[i].slice(c1, c2 + 1));
+    return { grid: out, header: withHeaders, nRows: r2 - r1 + 1, nCols: c2 - c1 + 1 };
+  }
+  function clipText(v) {
+    if (v === null || v === undefined) return "";
+    if (v instanceof Uint8Array) return "[BLOB " + v.length + " bytes]";
+    return String(v);
+  }
+  function buildClipboard(block) {
+    const tsvCell = (v) => {
+      const s = clipText(v);
+      return /[\t\n\r"]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const esc = (v) => clipText(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const text = block.grid.map((row) => row.map(tsvCell).join("\t")).join("\r\n");
+    let html = "<table>";
+    block.grid.forEach((row, i) => {
+      const tag = block.header && i === 0 ? "th" : "td";
+      html += "<tr>" + row.map((v) => {
+        const num = typeof v === "number" ? ' style="mso-number-format:General"' : "";
+        return "<" + tag + num + ">" + esc(v) + "</" + tag + ">";
+      }).join("") + "</tr>";
+    });
+    html += "</table>";
+    return { text, html };
+  }
+
+  let pendingClip = null;
+  document.addEventListener("copy", (e) => {
+    let clip = pendingClip;
+    if (!clip) {
+      const inGrid = els.gridWrap === document.activeElement || els.gridWrap.contains(document.activeElement);
+      if (!inGrid || !sel || !results.length) return;
+      clip = buildClipboard(selectedBlock(false));
+      clip.label = describeCopy(selectedBlock(false));
+    }
+    e.clipboardData.setData("text/plain", clip.text);
+    e.clipboardData.setData("text/html", clip.html);
+    e.preventDefault();
+    setStatus("Copied " + clip.label + " — paste into Excel", "ok");
+  });
+  function describeCopy(block) {
+    const rows = block.nRows;
+    return rows.toLocaleString() + " row" + (rows === 1 ? "" : "s") + " × " + block.nCols + " column" +
+           (block.nCols === 1 ? "" : "s") + (block.header ? " with headers" : "");
+  }
+
+  copyBtn.addEventListener("click", async () => {
+    if (!results.length) return;
+    const block = selectedBlock(true);
+    if (block.nRows > 100000 && !confirm("Copy " + block.nRows.toLocaleString() + " rows to the clipboard? This may be slow.")) return;
+    const clip = buildClipboard(block);
+    clip.label = describeCopy(block);
+    pendingClip = clip;
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+    pendingClip = null;
+    if (ok) return;
+    try {
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem({
+          "text/plain": new Blob([clip.text], { type: "text/plain" }),
+          "text/html": new Blob([clip.html], { type: "text/html" })
+        })]);
+      } else {
+        await navigator.clipboard.writeText(clip.text);
+      }
+      setStatus("Copied " + clip.label + " — paste into Excel", "ok");
+    } catch (err) {
+      setStatus("Couldn't copy to the clipboard: " + err.message, "err");
+    }
+  });
+
+  // ---------- CSV export ----------
+  // Spreadsheet apps treat text that starts with = + - @ (or a tab / carriage
+  // return) as a formula, which can be abused ("CSV injection"). Such text is
+  // prefixed with an apostrophe so Excel shows it as plain text. Real numbers
+  // and numeric-looking text such as "-12.5" are left alone.
+  function guardFormula(s) {
+    return /^[=+\-@\t\r]/.test(s) && !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s) ? "'" + s : s;
+  }
+  function csvCell(v) {
+    if (v === null || v === undefined) return "";
+    if (v instanceof Uint8Array) return Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("");
+    const s = typeof v === "string" ? guardFormula(v) : String(v);
+    return /[",\r\n]/.test(s) || /^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  els.csvBtn.addEventListener("click", () => {
+    if (!results.length) return;
+    const r = results[activeIdx];
+    const lines = [r.columns.map(csvCell).join(",")];
+    for (const row of viewRows(r)) lines.push(row.map(csvCell).join(","));
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const active = bm.items.find((x) => x.id === activeBmId);
+    const base = (active ? active.name : (dbFileName || "query").replace(/\.[^.]+$/, ""))
+      .replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, "") || "query";
+    const ts = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 19);
+    a.href = url; a.download = base + "_" + ts + ".csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus("Downloaded " + r.values.length.toLocaleString() + " row(s) to CSV", "ok");
+  });
+
+  // ======================================================================
+  // QUERY HISTORY
+  // Every query you run is recorded here (newest first), with its time,
+  // outcome, row count, and duration. History lives in this browser's
+  // local storage only. It is NOT written into the HTML file, so it never
+  // ends up on GitHub or in a copy you share.
+  // ======================================================================
+  const LS_HIST = "sqliteQueryTool.history.v1";
+  const HIST_MAX = 200;
+  let history = [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_HIST) || "[]");
+    if (Array.isArray(raw)) history = raw.filter((h) => h && typeof h.sql === "string");
+  } catch (_) {}
+
+  const histEls = {
+    tabBm: $("tabBm"), tabHist: $("tabHist"), panelBm: $("panelBm"), panelHist: $("panelHist"),
+    list: $("histList"), filter: $("histFilter"), count: $("histCount"), clear: $("clearHistBtn")
+  };
+
+  function saveHistory() {
+    storeSet(LS_HIST, JSON.stringify(history), "query history");
+  }
+
+  function addHistory(sql, info) {
+    sql = sql.trim();
+    if (!sql) return;
+    const entry = {
+      sql, t: Date.now(), ok: !!info.ok,
+      rows: info.rows == null ? null : info.rows,
+      ms: info.ms == null ? null : Math.round(info.ms * 10) / 10,
+      err: info.err || null, db: dbFileName || ""
+    };
+    // Re-running the same query just moves it to the top
+    history = history.filter((h) => h.sql !== sql);
+    history.unshift(entry);
+    if (history.length > HIST_MAX) history.length = HIST_MAX;
+    saveHistory();
+    renderHistory();
+  }
+
+  function fmtTime(t) {
+    return new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  function dayLabel(t) {
+    const d = new Date(t), today = new Date();
+    const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((start(today) - start(d)) / 86400000);
+    if (diff === 0) return "Today";
+    if (diff === 1) return "Yesterday";
+    return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+  }
+
+  function renderHistory() {
+    const f = histEls.filter.value.trim().toLowerCase();
+    const items = history.filter((h) => !f || h.sql.toLowerCase().includes(f));
+    histEls.list.innerHTML = "";
+    histEls.count.textContent = history.length ? String(history.length) : "";
+    histEls.clear.disabled = history.length === 0;
+
+    if (!history.length || !items.length) {
+      const li = document.createElement("li");
+      li.className = "bm-empty";
+      li.textContent = history.length ? "No history matches the filter."
+                                      : "No history yet. Every query you run will appear here.";
+      histEls.list.appendChild(li);
+      return;
+    }
+
+    let lastDay = "";
+    for (const h of items) {
+      const day = dayLabel(h.t);
+      if (day !== lastDay) {
+        const d = document.createElement("li");
+        d.className = "hist-day"; d.textContent = day;
+        histEls.list.appendChild(d);
+        lastDay = day;
+      }
+      const li = document.createElement("li");
+      li.className = "hist-item" + (h.ok ? "" : " err");
+
+      const main = document.createElement("button");
+      main.type = "button";
+      main.className = "hist-main";
+      const firstLine = h.sql.split("\n").map((x) => x.trim()).filter(Boolean).join(" ");
+      const q = document.createElement("span");
+      q.className = "hist-sql"; q.textContent = firstLine;
+      const meta = document.createElement("span");
+      meta.className = "hist-meta";
+      const bits = [fmtTime(h.t)];
+      if (h.ok) {
+        if (h.rows != null) bits.push(h.rows.toLocaleString() + " row" + (h.rows === 1 ? "" : "s"));
+        if (h.ms != null) bits.push(h.ms + " ms");
+      } else {
+        bits.push("Error" + (h.err ? ": " + h.err : ""));
+      }
+      if (h.db) bits.push(h.db);
+      meta.textContent = bits.join(" · ");
+      main.append(q, meta);
+      main.title = h.sql + "\n\n(click to load · double-click to load and run)";
+      main.addEventListener("click", () => loadHistory(h, false));
+      main.addEventListener("dblclick", () => loadHistory(h, true));
+
+      const runB = iconBtn("▶", "Load and run", () => loadHistory(h, true));
+      const bmB = iconBtn("☆", "Save as bookmark", () => bookmarkFromHistory(h));
+      const delB = iconBtn("✕", "Remove from history", () => {
+        history = history.filter((x) => x !== h);
+        saveHistory(); renderHistory();
+      });
+      li.append(main, runB, bmB, delB);
+      histEls.list.appendChild(li);
+    }
+  }
+
+  function loadHistory(h, run) {
+    setEditorText(h.sql);
+    activeBmId = null;
+    renderBookmarks();
+    setStatus("Loaded query from history (" + dayLabel(h.t).toLowerCase() + " " + fmtTime(h.t) + ")", "ok");
+    if (run && running) { setStatus("A query is already running — stop it first", "err"); return; }
+    if (run) runQuery(); else els.sql.focus();
+  }
+
+  function bookmarkFromHistory(h) {
+    setEditorText(h.sql);
+    els.sql.setSelectionRange(0, 0);
+    openDialog(null);
+  }
+
+  function showSideTab(which) {
+    const hist = which === "history";
+    histEls.panelHist.hidden = !hist;
+    histEls.panelBm.hidden = hist;
+    histEls.tabHist.classList.toggle("active", hist);
+    histEls.tabBm.classList.toggle("active", !hist);
+    histEls.tabHist.setAttribute("aria-selected", String(hist));
+    histEls.tabBm.setAttribute("aria-selected", String(!hist));
+    storeSet("sqliteQueryTool.sideTab", which);
+  }
+  histEls.tabBm.addEventListener("click", () => showSideTab("bookmarks"));
+  histEls.tabHist.addEventListener("click", () => showSideTab("history"));
+  histEls.filter.addEventListener("input", renderHistory);
+  histEls.clear.addEventListener("click", () => {
+    if (!history.length) return;
+    if (!confirm("Clear all " + history.length + " history entries?")) return;
+    history = []; saveHistory(); renderHistory();
+    setStatus("History cleared", "ok");
+  });
+  try { if (localStorage.getItem("sqliteQueryTool.sideTab") === "history") showSideTab("history"); } catch (_) {}
+  renderHistory();
+  // Refresh "Today"/"Yesterday" labels if the page stays open past midnight
+  setInterval(renderHistory, 10 * 60 * 1000);
+
+
+  // ======================================================================
+  // EXPORT / IMPORT
+  // A single JSON backup file with all bookmarks and history. Import merges:
+  // nothing you already have is deleted, and duplicates are skipped.
+  // ======================================================================
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  $("exportBtn").addEventListener("click", () => {
+    const data = {
+      format: "sqlite-query-tool-backup", formatVersion: 1, appVersion: APP_VERSION,
+      exportedAt: new Date().toISOString(),
+      bookmarks: bm.items, history
+    };
+    const day = new Date().toISOString().slice(0, 10);
+    downloadBlob(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }),
+                 "sqlite-query-tool-backup-" + day + ".json");
+    setStatus("Exported " + bm.items.length + " bookmark(s) and " + history.length + " history entr" +
+              (history.length === 1 ? "y" : "ies"), "ok");
+  });
+
+  const importFile = $("importFile");
+  $("importBtn").addEventListener("click", () => importFile.click());
+  importFile.addEventListener("change", async () => {
+    const file = importFile.files && importFile.files[0];
+    importFile.value = "";
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); }
+    catch (err) { setStatus("That file isn't valid JSON: " + err.message, "err"); return; }
+
+    // Accept a backup file, or a bare bookmark store copied out of an HTML file
+    let inBm = [], inHist = [];
+    if (data && data.format === "sqlite-query-tool-backup") {
+      inBm = sanitizeStore({ items: data.bookmarks }).items;
+      inHist = Array.isArray(data.history) ? data.history.filter((h) => h && typeof h.sql === "string" && h.sql.trim()) : [];
+    } else if (data && Array.isArray(data.items)) {
+      inBm = sanitizeStore(data).items;
+    } else {
+      setStatus("That file isn't a SQLite Query Tool backup", "err");
+      return;
+    }
+    if (!inBm.length && !inHist.length) { setStatus("The backup file is empty", "err"); return; }
+    if (!confirm("Import " + inBm.length + " bookmark(s) and " + inHist.length + " history entr" +
+                 (inHist.length === 1 ? "y" : "ies") + " from " + file.name + "?\n\n" +
+                 "Nothing you already have will be deleted. Duplicates are skipped; " +
+                 "a bookmark whose name is taken but whose SQL differs is added as “… (imported)”.")) return;
+
+    let added = 0, updated = 0, skipped = 0;
+    for (const it of inBm) {
+      const sameId = bm.items.find((x) => x.id === it.id);
+      if (sameId) {
+        if (it.updated > sameId.updated && (it.sql !== sameId.sql || it.name !== sameId.name)) {
+          Object.assign(sameId, it); updated++;
+        } else skipped++;
+        continue;
+      }
+      const sameName = bm.items.find((x) => x.name.toLowerCase() === it.name.toLowerCase());
+      if (sameName && sameName.sql.trim() === it.sql.trim()) { skipped++; continue; }
+      if (bm.items.some((x) => x.sql.trim() === it.sql.trim() && x.name.toLowerCase() === it.name.toLowerCase())) { skipped++; continue; }
+      const copy = Object.assign({}, it);
+      if (sameName) {
+        let n = copy.name + " (imported)", k = 2;
+        while (bm.items.some((x) => x.name.toLowerCase() === n.toLowerCase())) n = copy.name + " (imported " + k++ + ")";
+        copy.name = n;
+      }
+      bm.items.push(copy); added++;
+    }
+    let histAdded = 0;
+    const bySql = new Map(history.map((h) => [h.sql, h]));
+    for (const h of inHist) {
+      const cur = bySql.get(h.sql);
+      if (!cur) { bySql.set(h.sql, h); histAdded++; }
+      else if ((Number(h.t) || 0) > (Number(cur.t) || 0)) bySql.set(h.sql, h);
+    }
+    history = Array.from(bySql.values()).sort((a, b) => (Number(b.t) || 0) - (Number(a.t) || 0)).slice(0, HIST_MAX);
+    saveHistory(); renderHistory();
+    if (added || updated) touch(); else renderBookmarks();
+    setStatus("Imported: " + added + " new bookmark(s), " + updated + " updated, " + skipped + " already present; " +
+              histAdded + " history entr" + (histAdded === 1 ? "y" : "ies") + " added" +
+              (added || updated ? ". Click 💾 Save Bookmarks into HTML to keep them in the file." : ""), "ok");
+  });
+
+  // ---------- Keyboard shortcuts ----------
+  els.sql.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); if (!running) runQuery(); return; }
+    if (e.key === "Escape" && running) { e.preventDefault(); stopQuery(); return; }
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      els.sql.setRangeText("    ", els.sql.selectionStart, els.sql.selectionEnd, "end");
+      autoCapitalize(false);
+      updateHighlight();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && running && !els.bmDialog.open) { e.preventDefault(); stopQuery(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (!els.bmDialog.open) openDialog(null);
+    }
+  });
+
+  // ---------- Resizable splitter ----------
+  let dragging = false;
+  els.splitter.addEventListener("pointerdown", (e) => {
+    dragging = true; els.splitter.classList.add("dragging");
+    els.splitter.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  els.splitter.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const rect = els.main.getBoundingClientRect();
+    els.editorPane.style.height = Math.min(Math.max(e.clientY - rect.top, 80), rect.height - 120) + "px";
+  });
+  const stopDrag = (e) => {
+    if (!dragging) return;
+    dragging = false; els.splitter.classList.remove("dragging");
+    try { els.splitter.releasePointerCapture(e.pointerId); } catch (_) {}
+  };
+  els.splitter.addEventListener("pointerup", stopDrag);
+  els.splitter.addEventListener("pointercancel", stopDrag);
+
+  // ---------- Start ----------
+  loadBookmarks();
+  renderBookmarks();
+  updateHighlight();
+  initEngine();
+})();
+</script></body></html>
