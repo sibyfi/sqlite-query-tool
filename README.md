@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/logo.png" alt="SQL Query Tool logo" width="520">
+  <img src="images/logo.png" alt="SQLite Query Tool logo" width="520">
 </p>
 
 <p align="center">
